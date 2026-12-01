@@ -1,0 +1,106 @@
+@page
+@model ExamHub.Web.Areas.Identity.Pages.Account.Manage.EmailModel
+@{
+    ViewData["Title"] = "Manage Email";
+}
+
+<div class="container mt-4">
+    <div class="row">
+        <div class="col-md-3 mb-3">
+            <div class="list-group shadow-sm">
+                <a href="/Identity/Account/Manage" class="list-group-item list-group-item-action">
+                    <i class="bi bi-person me-2"></i>Profile
+                </a>
+                <a href="/Identity/Account/Manage/Email" class="list-group-item list-group-item-action active">
+                    <i class="bi bi-envelope me-2"></i>Email &amp; Verification
+                </a>
+                <a href="/Identity/Account/Manage/ChangePassword" class="list-group-item list-group-item-action">
+                    <i class="bi bi-key me-2"></i>Password
+                </a>
+                <a href="/Identity/Account/Manage/TwoFactorAuthentication" class="list-group-item list-group-item-action">
+                    <i class="bi bi-shield-check me-2"></i>Two-Factor Auth
+                </a>
+            </div>
+        </div>
+
+        <div class="col-md-9">
+            <div class="card shadow-sm">
+                <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                    <h4 class="mb-0"><i class="bi bi-envelope-at me-2"></i>Manage Email &amp; Verification</h4>
+                    @if (Model.IsEmailConfirmed)
+                    {
+                        <span class="badge bg-success fs-6"><i class="bi bi-patch-check-fill me-1"></i>Verified Account</span>
+                    }
+                    else
+                    {
+                        <span class="badge bg-warning text-dark fs-6"><i class="bi bi-exclamation-circle me-1"></i>Unverified Email</span>
+                    }
+                </div>
+                <div class="card-body p-4">
+                    @if (!string.IsNullOrEmpty(Model.StatusMessage))
+                    {
+                        var isError = Model.StatusMessage.StartsWith("Error", StringComparison.OrdinalIgnoreCase) || Model.StatusMessage.Contains("not configured", StringComparison.OrdinalIgnoreCase);
+                        <div class="alert alert-@(isError ? "warning" : "success") alert-dismissible fade show" role="alert">
+                            @Model.StatusMessage
+                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                        </div>
+                    }
+
+                    @if (!Model.IsSmtpConfigured)
+                    {
+                        <div class="alert alert-warning">
+                            <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                            <strong>SMTP Not Configured:</strong> To send real verification emails to external addresses (like <code>@Model.Email</code>), configure your SMTP credentials on the <a href="/Identity/Account/RegisterConfirmation?email=@Uri.EscapeDataString(Model.Email)" class="alert-link">Email Verification Setup page</a> or in <code>appsettings.json</code>.
+                        </div>
+                    }
+
+                    <form id="email-form" method="post">
+                        <div asp-validation-summary="All" class="text-danger mb-3" role="alert"></div>
+
+                        <div class="mb-4">
+                            <label asp-for="Email" class="form-label fw-bold">Current Email Address</label>
+                            @if (Model.IsEmailConfirmed)
+                            {
+                                <div class="input-group">
+                                    <input asp-for="Email" class="form-control bg-light" disabled />
+                                    <span class="input-group-text text-success fw-bold bg-success-subtle">
+                                        <i class="bi bi-check-lg me-1"></i>Confirmed
+                                    </span>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="input-group mb-2">
+                                    <input asp-for="Email" class="form-control bg-light" disabled />
+                                    <span class="input-group-text text-warning-emphasis bg-warning-subtle">
+                                        Pending Verification
+                                    </span>
+                                </div>
+                                <button id="email-verification" type="submit" asp-page-handler="SendVerificationEmail" class="btn btn-outline-success btn-sm">
+                                    <i class="bi bi-send me-1"></i>Send Verification Email to My Inbox
+                                </button>
+                            }
+                        </div>
+
+                        <hr class="my-4" />
+
+                        <div class="mb-3">
+                            <label asp-for="Input.NewEmail" class="form-label fw-bold">Change Email Address</label>
+                            <input asp-for="Input.NewEmail" class="form-control" autocomplete="email" aria-required="true" placeholder="Enter new email address..." />
+                            <span asp-validation-for="Input.NewEmail" class="text-danger small"></span>
+                            <div class="form-text">A confirmation link will be emailed to your new address before the change takes effect.</div>
+                        </div>
+
+                        <button id="change-email-button" type="submit" asp-page-handler="ChangeEmail" class="btn btn-primary">
+                            <i class="bi bi-envelope-arrow-up me-1"></i>Send Change Email Confirmation
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+}

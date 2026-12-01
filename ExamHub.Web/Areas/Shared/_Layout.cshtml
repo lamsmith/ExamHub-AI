@@ -1,0 +1,86 @@
+@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - ExamHub</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" />
+    <style>
+        .split-screen { display: flex; height: calc(100vh - 120px); }
+        .passage-panel { flex: 1; overflow-y: auto; border-right: 2px solid #dee2e6; padding: 1rem; background: #f8f9fa; }
+        .questions-panel { flex: 1; overflow-y: auto; padding: 1rem; }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+        <div class="container">
+            <a class="navbar-brand fw-bold" href="/"><i class="bi bi-mortarboard-fill me-2"></i>ExamHub</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav me-auto">
+                    <li class="nav-item">
+                        <a class="nav-link" asp-area="Student" asp-controller="Exam" asp-action="Index">
+                            <i class="bi bi-card-checklist me-1"></i>Exams
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" asp-area="Student" asp-controller="Exam" asp-action="History">
+                            <i class="bi bi-clock-history me-1"></i>My Results
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" asp-area="Student" asp-controller="MistakeVault" asp-action="Index">
+                            <i class="bi bi-arrow-repeat me-1"></i>Mistake Vault
+                        </a>
+                    </li>
+                    @if (User.IsInRole("Tutor") || User.IsInRole("Admin"))
+                    {
+                        <li class="nav-item">
+                            <a class="nav-link text-info" asp-area="Tutor" asp-controller="Document" asp-action="Index">
+                                <i class="bi bi-journal-richtext me-1"></i>Tutor Portal
+                            </a>
+                        </li>
+                    }
+                    @if (User.IsInRole("Admin"))
+                    {
+                        <li class="nav-item">
+                            <a class="nav-link text-warning" asp-area="Admin" asp-controller="Dashboard" asp-action="Index">
+                                <i class="bi bi-shield-lock me-1"></i>Admin Panel
+                            </a>
+                        </li>
+                    }
+                </ul>
+                <partial name="~/Views/Shared/_LoginPartial.cshtml" />
+            </div>
+        </div>
+    </nav>
+
+    @if (!(User.Identity?.IsAuthenticated ?? false))
+    {
+        <div class="bg-light border-bottom py-2">
+            <div class="container small text-muted d-flex justify-content-between flex-wrap gap-2">
+                <span><strong>Demo Accounts:</strong></span>
+                <span>Student: <code>student@examhub.local</code> / <code>Student123!</code></span>
+                <span>Tutor: <code>tutor@examhub.local</code> / <code>Tutor123!</code></span>
+                <span>Admin: <code>admin@examhub.local</code> / <code>Admin123!</code></span>
+            </div>
+        </div>
+    }
+
+    <main class="container-fluid">
+        @RenderBody()
+    </main>
+
+    <footer class="bg-light text-center text-muted py-3 mt-4 border-top">
+        <p class="mb-0">&copy; @DateTime.UtcNow.Year ExamHub. All rights reserved.</p>
+    </footer>
+
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

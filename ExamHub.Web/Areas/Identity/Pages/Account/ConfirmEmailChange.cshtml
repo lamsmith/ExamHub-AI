@@ -1,0 +1,41 @@
+@page
+@model ExamHub.Web.Areas.Identity.Pages.Account.ConfirmEmailChangeModel
+@{
+    ViewData["Title"] = "Confirm Email Change";
+}
+
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-6">
+            <div class="card shadow-sm border-@(Model.Succeeded ? "success" : "danger")">
+                <div class="card-body text-center p-4">
+                    @if (Model.Succeeded)
+                    {
+                        <div class="display-4 text-success mb-3"><i class="bi bi-envelope-check-fill"></i></div>
+                        <h3>Email Address Updated!</h3>
+                        @if (!string.IsNullOrEmpty(Model.NewEmail))
+                        {
+                            <p class="mb-2"><span class="badge bg-success fs-6">@Model.NewEmail</span></p>
+                        }
+                        <p class="text-muted">@Model.StatusMessage</p>
+                    }
+                    else
+                    {
+                        <div class="display-4 text-danger mb-3"><i class="bi bi-exclamation-triangle-fill"></i></div>
+                        <h3>Email Change Failed</h3>
+                        <p class="text-muted">@Model.StatusMessage</p>
+                    }
+
+                    <div class="d-flex justify-content-center gap-2 mt-4">
+                        <a href="/Identity/Account/Manage/Email" class="btn btn-primary">
+                            Back to Manage Email
+                        </a>
+                        <a asp-area="Student" asp-controller="Exam" asp-action="Index" class="btn btn-outline-secondary">
+                            Exams Dashboard
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

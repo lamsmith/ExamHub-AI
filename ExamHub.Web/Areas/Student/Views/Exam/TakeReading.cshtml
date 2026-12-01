@@ -1,0 +1,173 @@
+@using ExamHub.Domain.Entities
+@model Exam
+@{
+    ViewData["Title"] = Model.Title + " - Reading";
+    var passages = Model.Questions
+        .Where(q => q.Passage != null)
+        .Select(q => q.Passage!)
+        .DistinctBy(p => p.Id)
+        .ToList();
+}
+
+<style>
+    .split-screen { display: flex; height: calc(100vh - 120px); }
+    .passage-panel { flex: 1; overflow-y: auto; border-right: 2px solid #dee2e6; padding: 1rem; background: #f8f9fa; }
+    .questions-panel { flex: 1; overflow-y: auto; padding: 1rem; }
+</style>
+
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5>@Model.Title - Reading Module</h5>
+        <div>
+            <span class="badge bg-info">Progress: <span id="progressCount">0</span>/@Model.Questions.Count</span>
+            <span class="badge bg-danger" id="timer" style="font-size: 1.1rem;">@Model.DurationMinutes:00</span>
+        </div>
+    </div>
+
+    <form id="examForm" asp-area="Student" asp-controller="Exam" asp-action="Submit" method="post">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="examId" value="@Model.Id" />
+
+        <div class="split-screen">
+            <div class="passage-panel">
+                <h6 class="text-primary mb-3">Source Document</h6>
+                @if (passages.Any())
+                {
+                    @foreach (var passage in passages)
+                    {
+                        <div class="mb-4">
+                            <h6 class="text-decoration-underline">@passage.Title</h6>
+                            @Html.Raw(Markdig.Markdown.ToHtml(passage.ContentMarkdown))
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="alert alert-info">
+                        This exam does not have associated passages. Questions are standalone.
+                    </div>
+                }
+            </div>
+
+            <div class="questions-panel">
+                <h6 class="text-primary mb-3">Questions</h6>
+                @{ var idx = 0; }
+                @foreach (var question in Model.Questions)
+                {
+                    <div class="card mb-3 question-card" id="q-@question.Id">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between">
+                                <h6 class="text-primary">Q @(idx + 1) <span class="badge bg-secondary">@question.Type</span></h6>
+                                @if (question.SourcePageNumber.HasValue)
+                                {
+                                    <small class="text-muted">Page @question.SourcePageNumber</small>
+                                }
+                            </div>
+                            <p class="fw-bold">@question.PromptText</p>
+
+                            @if (question.Type == ExamHub.Domain.Enums.QuestionType.MultipleChoice && !string.IsNullOrEmpty(question.OptionsJson))
+                            {
+                                var options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                                @foreach (var option in options)
+                                {
+                                    <div class="form-check">
+                                        <input class="form-check-input answer-input" type="radio"
+                                               name="answers[@question.Id]" value="@option" id="@question.Id-@option" />
+                                        <label class="form-check-label" for="@question.Id-@option">@option</label>
+                                    </div>
+                                }
+                            }
+                            else if (question.Type == ExamHub.Domain.Enums.QuestionType.TrueFalseNotGiven)
+                            {
+                                @foreach (var opt in new[] { "True", "False", "Not Given" })
+                                {
+                                    <div class="form-check">
+                                        <input class="form-check-input answer-input" type="radio"
+                                               name="answers[@question.Id]" value="@opt" id="@question.Id-@opt" />
+                                        <label class="form-check-label" for="@question.Id-@opt">@opt</label>
+                                    </div>
+                                }
+                            }
+                            else
+                            {
+                                <textarea class="form-control answer-input" name="answers[@question.Id]"
+                                          rows="2" placeholder="Type your answer..."></textarea>
+                            }
+                        </div>
+                    </div>
+                    idx++;
+                }
+
+                <div class="text-center mt-3">
+                    <button type="submit" class="btn btn-success btn-lg">Submit Exam</button>
+                </div>
+            </div>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <script>
+        let timeLeft = @Model.DurationMinutes * 60;
+
+        function updateTimer() {
+            const mins = Math.floor(timeLeft / 60);
+            const secs = timeLeft % 60;
+            document.getElementById('timer').textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+            if (timeLeft <= 0) document.getElementById('examForm').submit();
+            timeLeft--;
+        }
+
+        setInterval(updateTimer, 1000);
+
+        function updateProgress() {
+            let answered = 0;
+            document.querySelectorAll('.answer-input').forEach(input => {
+                if (input.type === 'radio') { if (input.checked) answered++; }
+                else if (input.value.trim()) answered++;
+            });
+            document.getElementById('progressCount').textContent = answered;
+        }
+
+        document.querySelectorAll('.answer-input').forEach(input => {
+            input.addEventListener('change', updateProgress);
+            input.addEventListener('input', updateProgress);
+        });
+
+        (function restoreSavedAnswers() {
+            try {
+                const saved = @Html.Raw(ViewBag.SavedAnswersJson ?? "{}");
+                Object.keys(saved).forEach(qId => {
+                    const val = saved[qId];
+                    if (!val) return;
+                    const card = document.getElementById('q-' + qId);
+                    if (!card) return;
+                    const radio = Array.from(card.querySelectorAll('.answer-input[type="radio"]')).find(r => r.value === val);
+                    if (radio) {
+                        radio.checked = true;
+                    } else {
+                        const textInput = card.querySelector('.answer-input:not([type="radio"])');
+                        if (textInput) textInput.value = val;
+                    }
+                });
+                updateProgress();
+            } catch (e) { console.warn('Could not restore saved session progress', e); }
+        })();
+
+        setInterval(async () => {
+            const answers = {};
+            document.querySelectorAll('.question-card').forEach(card => {
+                const cardId = card.id.replace('q-', '');
+                const radio = card.querySelector('.answer-input[type="radio"]:checked');
+                const textInput = card.querySelector('.answer-input:not([type="radio"])');
+                answers[cardId] = radio ? radio.value : (textInput ? textInput.value : '');
+            });
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+            await fetch('/Student/Exam/SaveProgress?examId=@Model.Id', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token || '' },
+                body: JSON.stringify(answers)
+            });
+        }, 10000);
+    </script>
+}

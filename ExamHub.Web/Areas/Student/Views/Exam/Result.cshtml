@@ -1,0 +1,99 @@
+@using ExamHub.Domain.Entities
+@model ExamResult
+@{
+    ViewData["Title"] = "Exam Results";
+    var percentage = Model.MaxScore > 0 ? (Model.TotalScore / Model.MaxScore * 100) : 0;
+}
+
+<div class="container mt-4">
+    <h2>Exam Results</h2>
+    <div class="card mb-4">
+        <div class="card-body text-center">
+            <h3>@Model.Exam.Title</h3>
+            <h1 class="text-primary">@Model.PredictedBandOrGrade</h1>
+            <p class="lead">Score: @Model.TotalScore / @Model.MaxScore (@percentage.ToString("F1")%)</p>
+            <p class="text-muted">Completed: @Model.CompletedAt.ToString("MMM dd, yyyy HH:mm")</p>
+        </div>
+    </div>
+
+    <h4>Question Breakdown</h4>
+    @foreach (var answer in Model.UserAnswers)
+    {
+        <div class="card mb-3 @(answer.IsCorrect == true ? "border-success" : "border-danger")">
+            <div class="card-body">
+                <div class="d-flex justify-content-between">
+                    <h6 class="text-primary">@answer.Question.PromptText</h6>
+                    <span class="badge bg-@(answer.IsCorrect == true ? "success" : "danger")">
+                        @(answer.IsCorrect == true ? "Correct" : "Incorrect")
+                    </span>
+                </div>
+
+                @if (!string.IsNullOrEmpty(answer.AudioFilePath))
+                {
+                    <div class="my-2 p-2 bg-light rounded">
+                        <strong class="d-block mb-1"><i class="bi bi-mic-fill text-danger me-1"></i>Your Recorded Response:</strong>
+                        <audio controls src="@answer.AudioFilePath" class="w-100"></audio>
+                    </div>
+                }
+                else
+                {
+                    <p><strong>Your Answer:</strong> @(string.IsNullOrWhiteSpace(answer.SubmittedAnswerText) ? "(No answer submitted)" : answer.SubmittedAnswerText)</p>
+                }
+                <p><strong>Correct Answer / Rubric:</strong> @answer.Question.CorrectAnswer</p>
+                <p><strong>Score:</strong> @answer.ScoreObtained / 10</p>
+
+                @if (!string.IsNullOrEmpty(answer.AiFeedbackJson))
+                {
+                    <div class="bg-light p-2 rounded mt-2">
+                        <strong>AI Feedback:</strong>
+                        <pre class="mb-0" style="white-space: pre-wrap;">@answer.AiFeedbackJson</pre>
+                    </div>
+                }
+
+                @if (answer.IsCorrect != true)
+                {
+                    <button class="btn btn-outline-info btn-sm mt-2" onclick="showCitation('@answer.Question.Id')">
+                        Verify in Document
+                    </button>
+
+                    <div id="citation-@answer.Question.Id" class="citation-modal" style="display:none;">
+                        <div class="bg-light p-3 rounded mt-2">
+                            <h6>Source Citation</h6>
+                            <p><strong>Page @answer.Question.SourcePageNumber</strong></p>
+                            @if (!string.IsNullOrEmpty(answer.Question.SourceSnippet))
+                            {
+                                <div class="bg-white p-2 rounded" style="max-height: 200px; overflow-y: auto;">
+                                    @answer.Question.SourceSnippet
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="text-muted">No source snippet available</p>
+                            }
+                            @if (!string.IsNullOrEmpty(answer.Question.Explanation))
+                            {
+                                <div class="mt-2">
+                                    <strong>Explanation:</strong>
+                                    <p>@answer.Question.Explanation</p>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="text-center mt-4 mb-4">
+        <a asp-area="Student" asp-controller="Exam" asp-action="Index" class="btn btn-primary btn-lg">Back to Exams</a>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        function showCitation(questionId) {
+            const el = document.getElementById('citation-' + questionId);
+            el.style.display = el.style.display === 'none' ? 'block' : 'none';
+        }
+    </script>
+}

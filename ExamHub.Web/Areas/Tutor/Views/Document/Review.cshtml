@@ -1,0 +1,236 @@
+@using ExamHub.Domain.Entities
+@using ExamHub.Domain.Enums
+@model Exam
+@{
+    ViewData["Title"] = "Review Exam Questions";
+}
+
+<div class="container mt-4">
+    @Html.AntiForgeryToken()
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2>@Model.Title</h2>
+            <span class="badge bg-@(Model.IsPublished ? "success" : "warning text-dark")">
+                @(Model.IsPublished ? "Published" : "Draft")
+            </span>
+            <span class="badge bg-info text-dark">@Model.ModuleType</span>
+            <span class="text-muted ms-2">@Model.DurationMinutes min | @Model.Questions.Count questions</span>
+        </div>
+        <div class="d-flex gap-2">
+            <a asp-area="Tutor" asp-controller="Document" asp-action="Index" class="btn btn-outline-secondary">
+                <i class="bi bi-arrow-left"></i> All Exams
+            </a>
+            <button type="button" class="btn btn-outline-primary" onclick="saveAllQuestions().then(() => alert('Changes saved!'))">
+                <i class="bi bi-save"></i> Save All Edits
+            </button>
+            <button id="publishBtn" class="btn btn-success" onclick="publishExam()">
+                <i class="bi bi-cloud-upload"></i> @(Model.IsPublished ? "Save & Republish" : "Publish Exam")
+            </button>
+        </div>
+    </div>
+
+    @if (Model.ModuleType == ExamModuleType.Listening || !string.IsNullOrEmpty(Model.AudioFilePath))
+    {
+        <div class="card mb-4 border-info">
+            <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-3">
+                <div>
+                    <h6 class="mb-1"><i class="bi bi-volume-up-fill text-info me-1"></i>Listening Module Audio Track</h6>
+                    @if (!string.IsNullOrEmpty(Model.AudioFilePath))
+                    {
+                        <audio controls src="@Model.AudioFilePath" class="mt-1"></audio>
+                    }
+                    else
+                    {
+                        <small class="text-muted">No custom audio file uploaded yet (built-in exam audio synthesis will be used if none is uploaded).</small>
+                    }
+                </div>
+                <form asp-area="Tutor" asp-controller="Document" asp-action="UploadExamAudio" method="post" enctype="multipart/form-data" class="d-flex gap-2 align-items-center">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="examId" value="@Model.Id" />
+                    <input type="file" name="audioFile" class="form-control form-control-sm" accept="audio/*" required />
+                    <button type="submit" class="btn btn-sm btn-info">Upload Audio</button>
+                </form>
+            </div>
+        </div>
+    }
+
+    <div id="questionsContainer">
+        @{ var qNum = 1; }
+        @foreach (var question in Model.Questions.OrderBy(q => q.SourcePageNumber).ThenBy(q => q.Type))
+        {
+            <div class="card mb-4 question-edit-card" id="question-@question.Id">
+                <div class="row g-0">
+                    <div class="col-md-9">
+                        <div class="card-body">
+                            <div class="d-flex justify-content-between align-items-start mb-2">
+                                <h6 class="card-title text-primary mb-0">
+                                    <span class="badge bg-secondary me-1">@question.Type</span>
+                                    Question @(qNum++)
+                                </h6>
+                                <form asp-area="Tutor" asp-controller="Document" asp-action="DeleteQuestion" method="post" class="d-inline"
+                                      onsubmit="return confirm('Delete this question?');">
+                                    @Html.AntiForgeryToken()
+                                    <input type="hidden" name="questionId" value="@question.Id" />
+                                    <input type="hidden" name="examId" value="@Model.Id" />
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">
+                                        <i class="bi bi-trash"></i> Delete
+                                    </button>
+                                </form>
+                            </div>
+
+                            <input type="hidden" name="questionId" value="@question.Id" />
+
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Prompt Text</label>
+                                <textarea class="form-control prompt-text" rows="2">@question.PromptText</textarea>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Options (JSON array for MultipleChoice)</label>
+                                <textarea class="form-control options-json" rows="2">@question.OptionsJson</textarea>
+                            </div>
+
+                            <div class="row">
+                                <div class="col-md-6 mb-3">
+                                    <label class="form-label fw-bold">Correct Answer</label>
+                                    <input type="text" class="form-control correct-answer" value="@question.CorrectAnswer" />
+                                </div>
+                                <div class="col-md-6 mb-3">
+                                    <label class="form-label fw-bold">Explanation</label>
+                                    <textarea class="form-control explanation" rows="2">@question.Explanation</textarea>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-md-3 border-start bg-light">
+                        <div class="card-body">
+                            <h6 class="text-muted">Source Citation</h6>
+                            <div class="mb-2">
+                                <span class="badge bg-secondary">Page @(question.SourcePageNumber ?? 1)</span>
+                                @if (question.Passage != null)
+                                {
+                                    <span class="badge bg-success">Linked to Passage</span>
+                                }
+                            </div>
+                            @if (!string.IsNullOrEmpty(question.SourceSnippet))
+                            {
+                                <div class="bg-white p-2 rounded border" style="max-height: 220px; overflow-y: auto; font-size: 0.85rem;">
+                                    @question.SourceSnippet
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="text-muted small">No source snippet available</p>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="card mt-4 mb-5 border-primary">
+        <div class="card-header bg-primary text-white">
+            <h6 class="mb-0"><i class="bi bi-plus-circle me-1"></i>Add Manual Question</h6>
+        </div>
+        <div class="card-body">
+            <form asp-area="Tutor" asp-controller="Document" asp-action="AddQuestion" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="examId" value="@Model.Id" />
+                <div class="row g-3">
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold">Question Type</label>
+                        <select name="questionType" class="form-select">
+                            @foreach (var qt in Enum.GetValues<QuestionType>())
+                            {
+                                <option value="@qt">@qt</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-md-9">
+                        <label class="form-label fw-bold">Prompt Text *</label>
+                        <input type="text" name="promptText" class="form-control" required placeholder="Enter the question prompt..." />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Correct Answer *</label>
+                        <input type="text" name="correctAnswer" class="form-control" required placeholder="Expected answer..." />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Options JSON (for Multiple Choice)</label>
+                        <input type="text" name="optionsJson" class="form-control" placeholder='["Option A","Option B","Option C","Option D"]' />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-bold">Explanation</label>
+                        <input type="text" name="explanation" class="form-control" placeholder="Why this answer is correct..." />
+                    </div>
+                    <div class="col-12 text-end">
+                        <button type="submit" class="btn btn-primary">Add Question to Exam</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        async function publishExam() {
+            if (!confirm('Publish this exam so students can take it?')) {
+                return;
+            }
+
+            await saveAllQuestions();
+
+            const examId = '@Model.Id';
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+
+            try {
+                const response = await fetch('/Tutor/Document/Publish?examId=' + examId, {
+                    method: 'POST',
+                    headers: {
+                        'RequestVerificationToken': token || ''
+                    }
+                });
+
+                if (response.ok) {
+                    alert('Exam published successfully!');
+                    location.reload();
+                } else {
+                    alert('Failed to publish exam.');
+                }
+            } catch (e) {
+                alert('Error: ' + e.message);
+            }
+        }
+
+        async function saveAllQuestions() {
+            const examId = '@Model.Id';
+            const cards = document.querySelectorAll('#questionsContainer .question-edit-card');
+            const questions = [];
+
+            cards.forEach(card => {
+                const id = card.querySelector('input[name="questionId"]')?.value;
+                if (!id) return;
+
+                questions.push({
+                    questionId: id,
+                    promptText: card.querySelector('.prompt-text')?.value || '',
+                    optionsJson: card.querySelector('.options-json')?.value || null,
+                    correctAnswer: card.querySelector('.correct-answer')?.value || '',
+                    explanation: card.querySelector('.explanation')?.value || null
+                });
+            });
+
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+
+            await fetch('/Tutor/Document/UpdateQuestions?examId=' + examId, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'RequestVerificationToken': token || ''
+                },
+                body: JSON.stringify(questions)
+            });
+        }
+    </script>
+}

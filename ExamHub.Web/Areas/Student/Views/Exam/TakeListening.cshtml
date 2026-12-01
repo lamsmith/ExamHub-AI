@@ -1,0 +1,203 @@
+@using ExamHub.Domain.Entities
+@model Exam
+@{
+    ViewData["Title"] = Model.Title + " - Listening";
+    var transcriptText = string.Join(" ", Model.Questions
+        .Where(q => !string.IsNullOrWhiteSpace(q.SourceSnippet))
+        .Select(q => q.SourceSnippet));
+    if (string.IsNullOrWhiteSpace(transcriptText))
+    {
+        transcriptText = "Welcome to the university library orientation. Weekday reference support is available from 8:00 AM until 9:00 PM Monday through Friday. Undergraduate students can check out up to 15 books at a time for a three-week loan period.";
+    }
+}
+
+<div class="container mt-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5>@Model.Title - Listening Module</h5>
+        <div>
+            <span class="badge bg-info">Progress: <span id="progressCount">0</span>/@Model.Questions.Count</span>
+            <span class="badge bg-danger" id="timer" style="font-size: 1.1rem;">@Model.DurationMinutes:00</span>
+        </div>
+    </div>
+
+    <form id="examForm" asp-area="Student" asp-controller="Exam" asp-action="Submit" method="post">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="examId" value="@Model.Id" />
+
+        <div class="card mb-4 border-info">
+            <div class="card-body text-center">
+                <h6><i class="bi bi-headphones me-1"></i>Listening Audio Player</h6>
+                @if (!string.IsNullOrEmpty(Model.AudioFilePath))
+                {
+                    <audio id="audioPlayer" controls class="w-100" preload="auto">
+                        <source src="@Model.AudioFilePath" type="audio/mpeg">
+                        Your browser does not support the audio element.
+                    </audio>
+                }
+                else
+                {
+                    <audio id="audioPlayer" controls class="w-100 d-none" preload="auto"></audio>
+                    <div class="py-2">
+                        <button type="button" id="ttsPlayBtn" class="btn btn-primary" onclick="playBuiltInListeningTrack()">
+                            <i class="bi bi-play-fill"></i> Play Exam Audio Briefing
+                        </button>
+                        <span id="ttsStatus" class="ms-2 text-muted small">Ready to play (one-time playback under exam rules)</span>
+                    </div>
+                }
+                <div class="mt-2">
+                    <small class="text-muted">Playback is restricted. Scrubbing and forward-seeking are locked.</small>
+                </div>
+            </div>
+        </div>
+
+        <div id="questionsContainer">
+            @{ var idx = 0; }
+            @foreach (var question in Model.Questions)
+            {
+                <div class="card mb-3 question-card" id="q-@question.Id">
+                    <div class="card-body">
+                        <h6 class="text-primary">Question @(idx + 1) <span class="badge bg-secondary">@question.Type</span></h6>
+                        <p class="fw-bold">@question.PromptText</p>
+
+                        @if (question.Type == ExamHub.Domain.Enums.QuestionType.MultipleChoice && !string.IsNullOrEmpty(question.OptionsJson))
+                        {
+                            var options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                            @foreach (var option in options)
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input answer-input" type="radio"
+                                           name="answers[@question.Id]" value="@option" id="@question.Id-@option" />
+                                    <label class="form-check-label" for="@question.Id-@option">@option</label>
+                                </div>
+                            }
+                        }
+                        else if (question.Type == ExamHub.Domain.Enums.QuestionType.TrueFalseNotGiven)
+                        {
+                            @foreach (var opt in new[] { "True", "False", "Not Given" })
+                            {
+                                <div class="form-check">
+                                    <input class="form-check-input answer-input" type="radio"
+                                           name="answers[@question.Id]" value="@opt" id="@question.Id-@opt" />
+                                    <label class="form-check-label" for="@question.Id-@opt">@opt</label>
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            <textarea class="form-control answer-input" name="answers[@question.Id]"
+                                      rows="2" placeholder="Type your answer..."></textarea>
+                        }
+                    </div>
+                </div>
+                idx++;
+            }
+        </div>
+
+        <div class="text-center mt-4 mb-4">
+            <button type="submit" class="btn btn-success btn-lg">Submit Exam</button>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <script>
+        let timeLeft = @Model.DurationMinutes * 60;
+        let lastPosition = 0;
+        const audio = document.getElementById('audioPlayer');
+        const narrationScript = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(transcriptText));
+
+        function playBuiltInListeningTrack() {
+            const btn = document.getElementById('ttsPlayBtn');
+            const status = document.getElementById('ttsStatus');
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(narrationScript);
+                utterance.rate = 0.95;
+                utterance.onstart = () => {
+                    btn.disabled = true;
+                    status.textContent = 'Playing audio briefing...';
+                };
+                utterance.onend = () => {
+                    status.textContent = 'Audio playback completed.';
+                };
+                window.speechSynthesis.speak(utterance);
+            } else {
+                alert('Audio Briefing Transcript:\n\n' + narrationScript);
+            }
+        }
+
+        function updateTimer() {
+            const mins = Math.floor(timeLeft / 60);
+            const secs = timeLeft % 60;
+            document.getElementById('timer').textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+            if (timeLeft <= 0) document.getElementById('examForm').submit();
+            timeLeft--;
+        }
+
+        setInterval(updateTimer, 1000);
+
+        if (audio) {
+            audio.addEventListener('seeking', function () {
+                if (audio.currentTime > lastPosition + 1) {
+                    audio.currentTime = lastPosition;
+                }
+            });
+
+            audio.addEventListener('timeupdate', function () {
+                if (audio.currentTime > lastPosition) {
+                    lastPosition = audio.currentTime;
+                }
+            });
+        }
+
+        function updateProgress() {
+            let answered = 0;
+            document.querySelectorAll('.answer-input').forEach(input => {
+                if (input.type === 'radio') { if (input.checked) answered++; }
+                else if (input.value.trim()) answered++;
+            });
+            document.getElementById('progressCount').textContent = answered;
+        }
+
+        document.querySelectorAll('.answer-input').forEach(input => {
+            input.addEventListener('change', updateProgress);
+            input.addEventListener('input', updateProgress);
+        });
+
+        (function restoreSavedAnswers() {
+            try {
+                const saved = @Html.Raw(ViewBag.SavedAnswersJson ?? "{}");
+                Object.keys(saved).forEach(qId => {
+                    const val = saved[qId];
+                    if (!val) return;
+                    const card = document.getElementById('q-' + qId);
+                    if (!card) return;
+                    const radio = Array.from(card.querySelectorAll('.answer-input[type="radio"]')).find(r => r.value === val);
+                    if (radio) {
+                        radio.checked = true;
+                    } else {
+                        const textInput = card.querySelector('.answer-input:not([type="radio"])');
+                        if (textInput) textInput.value = val;
+                    }
+                });
+                updateProgress();
+            } catch (e) { console.warn('Could not restore saved session progress', e); }
+        })();
+
+        setInterval(async () => {
+            const answers = {};
+            document.querySelectorAll('.question-card').forEach(card => {
+                const cardId = card.id.replace('q-', '');
+                const radio = card.querySelector('.answer-input[type="radio"]:checked');
+                const textInput = card.querySelector('.answer-input:not([type="radio"])');
+                answers[cardId] = radio ? radio.value : (textInput ? textInput.value : '');
+            });
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+            await fetch('/Student/Exam/SaveProgress?examId=@Model.Id', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token || '' },
+                body: JSON.stringify(answers)
+            });
+        }, 10000);
+    </script>
+}

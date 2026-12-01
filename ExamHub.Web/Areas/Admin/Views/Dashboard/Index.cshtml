@@ -1,0 +1,146 @@
+@model AdminDashboardViewModel
+@{
+    ViewData["Title"] = "Admin Dashboard";
+    string[] availableRoles = ["Admin", "Tutor", "Student"];
+}
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2><i class="bi bi-shield-lock me-2"></i>Admin Control Panel</h2>
+            <p class="text-muted mb-0">System analytics, role &amp; user administration, and platform-wide exam oversight.</p>
+        </div>
+        <a asp-area="Tutor" asp-controller="Document" asp-action="Index" class="btn btn-outline-primary">
+            <i class="bi bi-journal-richtext me-1"></i>Open Tutor Exam Manager
+        </a>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-md-3">
+            <div class="card border-primary text-center h-100">
+                <div class="card-body">
+                    <small class="text-muted">Registered Users</small>
+                    <h3 class="text-primary mb-0">@Model.Users.Count</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-info text-center h-100">
+                <div class="card-body">
+                    <small class="text-muted">Total Exams (Published)</small>
+                    <h3 class="text-info mb-0">@Model.Exams.Count (@Model.Exams.Count(e => e.IsPublished))</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-success text-center h-100">
+                <div class="card-body">
+                    <small class="text-muted">Exam Submissions (Avg)</small>
+                    <h3 class="text-success mb-0">@Model.TotalSubmissions (@Model.AveragePercentage.ToString("F1")%)</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-3">
+            <div class="card border-warning text-center h-100">
+                <div class="card-body">
+                    <small class="text-muted">Mistake Vault Items</small>
+                    <h3 class="text-warning mb-0">@Model.TotalMistakeVaultItems</h3>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-light">
+            <h5 class="mb-0"><i class="bi bi-people me-2"></i>User &amp; Role Management</h5>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Email / Username</th>
+                        <th>Current Roles</th>
+                        <th class="text-end">Toggle Roles</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in Model.Users)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@user.Email</td>
+                            <td>
+                                @if (user.Roles.Any())
+                                {
+                                    @foreach (var role in user.Roles)
+                                    {
+                                        <span class="badge bg-primary me-1">@role</span>
+                                    }
+                                }
+                                else
+                                {
+                                    <span class="text-muted small">No roles assigned</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                @foreach (var role in availableRoles)
+                                {
+                                    var hasRole = user.Roles.Contains(role);
+                                    <form asp-area="Admin" asp-controller="Dashboard" asp-action="ToggleRole" method="post" class="d-inline">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="userId" value="@user.UserId" />
+                                        <input type="hidden" name="role" value="@role" />
+                                        <button type="submit" class="btn btn-sm @(hasRole ? "btn-secondary" : "btn-outline-secondary")">
+                                            @(hasRole ? $"Remove {role}" : $"+ {role}")
+                                        </button>
+                                    </form>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm mb-5">
+        <div class="card-header bg-light">
+            <h5 class="mb-0"><i class="bi bi-collection me-2"></i>All Platform Exams</h5>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Title</th>
+                        <th>Module</th>
+                        <th>Status</th>
+                        <th>Questions</th>
+                        <th>Attempts</th>
+                        <th class="text-end">Manage</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var exam in Model.Exams)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@exam.Title</td>
+                            <td><span class="badge bg-info text-dark">@exam.ModuleType</span></td>
+                            <td>
+                                <span class="badge bg-@(exam.IsPublished ? "success" : "warning text-dark")">
+                                    @(exam.IsPublished ? "Published" : "Draft")
+                                </span>
+                            </td>
+                            <td>@exam.Questions.Count</td>
+                            <td>@exam.ExamResults.Count</td>
+                            <td class="text-end">
+                                <a asp-area="Tutor" asp-controller="Document" asp-action="Review" asp-route-examId="@exam.Id"
+                                   class="btn btn-sm btn-outline-primary">Review Questions</a>
+                                <a asp-area="Tutor" asp-controller="Document" asp-action="Submissions" asp-route-examId="@exam.Id"
+                                   class="btn btn-sm btn-outline-secondary">Submissions</a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>

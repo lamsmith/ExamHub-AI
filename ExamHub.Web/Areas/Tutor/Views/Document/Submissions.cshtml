@@ -1,0 +1,98 @@
+@using ExamHub.Domain.Entities
+@model List<ExamResult>
+@{
+    ViewData["Title"] = "Student Submissions & Manual Grading";
+}
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2><i class="bi bi-check2-square me-2"></i>Student Submissions &amp; Grading</h2>
+            <p class="text-muted mb-0">Review student answers, play back Speaking audio recordings, and adjust scores or rubric feedback.</p>
+        </div>
+        <a asp-area="Tutor" asp-controller="Document" asp-action="Index" class="btn btn-outline-secondary">
+            <i class="bi bi-arrow-left me-1"></i>Back to Tutor Dashboard
+        </a>
+    </div>
+
+    @if (!Model.Any())
+    {
+        <div class="alert alert-info">
+            <h5>No student submissions yet</h5>
+            <p class="mb-0">Once students complete exams, their attempts and audio recordings will appear here for review.</p>
+        </div>
+    }
+    else
+    {
+        @foreach (var result in Model)
+        {
+            <div class="card mb-4 shadow-sm">
+                <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                    <div>
+                        <h5 class="mb-0">@result.Exam.Title <span class="badge bg-info text-dark ms-2">@result.Exam.ModuleType</span></h5>
+                        <small class="text-muted">Student ID: @result.UserId | Completed: @result.CompletedAt.ToString("MMM dd, yyyy HH:mm")</small>
+                    </div>
+                    <div class="text-end">
+                        <span class="badge bg-primary fs-6">@result.PredictedBandOrGrade</span>
+                        <div class="small fw-bold mt-1">Total: @result.TotalScore / @result.MaxScore</div>
+                    </div>
+                </div>
+                <div class="card-body">
+                    @foreach (var answer in result.UserAnswers)
+                    {
+                        <div class="border rounded p-3 mb-3">
+                            <div class="d-flex justify-content-between align-items-start mb-2">
+                                <div>
+                                    <span class="badge bg-secondary me-2">@answer.Question.Type</span>
+                                    <strong>@answer.Question.PromptText</strong>
+                                </div>
+                                <span class="badge bg-@(answer.IsCorrect == true ? "success" : "danger")">
+                                    @(answer.ScoreObtained ?? 0) / 10 pts
+                                </span>
+                            </div>
+
+                            @if (!string.IsNullOrEmpty(answer.AudioFilePath))
+                            {
+                                <div class="my-2 p-2 bg-light rounded">
+                                    <label class="small fw-bold d-block mb-1"><i class="bi bi-mic-fill text-danger me-1"></i>Recorded Speaking Response:</label>
+                                    <audio controls src="@answer.AudioFilePath" class="w-100"></audio>
+                                </div>
+                            }
+                            else
+                            {
+                                <p class="mb-1"><strong>Submitted Answer:</strong> @(string.IsNullOrWhiteSpace(answer.SubmittedAnswerText) ? "(No answer)" : answer.SubmittedAnswerText)</p>
+                            }
+
+                            <p class="mb-2 text-muted small"><strong>Expected / Rubric Key:</strong> @answer.Question.CorrectAnswer</p>
+
+                            <form asp-area="Tutor" asp-controller="Document" asp-action="GradeAnswer" method="post" class="row g-2 align-items-end mt-2 pt-2 border-top">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="userAnswerId" value="@answer.Id" />
+                                <div class="col-md-2">
+                                    <label class="form-label small fw-bold">Score (0 - 10)</label>
+                                    <input type="number" name="scoreObtained" class="form-control form-control-sm"
+                                           min="0" max="10" step="0.5" value="@(answer.ScoreObtained ?? 0)" required />
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label small fw-bold">Status</label>
+                                    <select name="isCorrect" class="form-select form-select-sm">
+                                        <option value="true" selected="@(answer.IsCorrect == true)">Correct / Pass</option>
+                                        <option value="false" selected="@(answer.IsCorrect != true)">Incorrect / Needs Work</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-bold">Tutor / AI Feedback</label>
+                                    <input type="text" name="feedback" class="form-control form-control-sm"
+                                           value="@answer.AiFeedbackJson" placeholder="Add rubric feedback..." />
+                                </div>
+                                <div class="col-md-2">
+                                    <button type="submit" class="btn btn-sm btn-primary w-100">Update Grade</button>
+                                </div>
+                            </form>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    }
+</div>

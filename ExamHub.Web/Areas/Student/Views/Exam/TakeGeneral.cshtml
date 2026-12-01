@@ -1,0 +1,175 @@
+@using ExamHub.Domain.Entities
+@model Exam
+@{
+    ViewData["Title"] = Model.Title;
+}
+
+<div class="container-fluid mt-3">
+    <div class="row">
+        <div class="col-md-9">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h4>@Model.Title</h4>
+                <div class="d-flex align-items-center">
+                    <span class="badge bg-info me-3">Progress: <span id="progressCount">0</span>/@Model.Questions.Count</span>
+                    <span class="badge bg-danger" id="timer" style="font-size: 1.1rem;">@Model.DurationMinutes:00</span>
+                </div>
+            </div>
+
+            <form id="examForm" asp-area="Student" asp-controller="Exam" asp-action="Submit" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="examId" value="@Model.Id" />
+
+                <div id="questionsContainer">
+                    @if (!Model.Questions.Any())
+                    {
+                        <div class="alert alert-warning">
+                            <h5>No questions in this exam yet</h5>
+                            <p class="mb-0">This exam does not have any questions configured. Please add questions in the Tutor Portal or re-upload the PDF document.</p>
+                        </div>
+                    }
+                    @{ var idx = 0; }
+                    @foreach (var question in Model.Questions)
+                    {
+                        <div class="card mb-3 question-card" id="q-@question.Id">
+                            <div class="card-body">
+                                <h6 class="text-primary">Question @(idx + 1) <span class="badge bg-secondary">@question.Type</span></h6>
+                                <p class="fw-bold">@question.PromptText</p>
+
+                                @if (question.Type == ExamHub.Domain.Enums.QuestionType.MultipleChoice && !string.IsNullOrEmpty(question.OptionsJson))
+                                {
+                                    var options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                                    @foreach (var option in options)
+                                    {
+                                        <div class="form-check">
+                                            <input class="form-check-input answer-input" type="radio"
+                                                   name="answers[@question.Id]" value="@option" id="@question.Id-@option" />
+                                            <label class="form-check-label" for="@question.Id-@option">@option</label>
+                                        </div>
+                                    }
+                                }
+                                else if (question.Type == ExamHub.Domain.Enums.QuestionType.TrueFalseNotGiven)
+                                {
+                                    @foreach (var opt in new[] { "True", "False", "Not Given" })
+                                    {
+                                        <div class="form-check">
+                                            <input class="form-check-input answer-input" type="radio"
+                                                   name="answers[@question.Id]" value="@opt" id="@question.Id-@opt" />
+                                            <label class="form-check-label" for="@question.Id-@opt">@opt</label>
+                                        </div>
+                                    }
+                                }
+                                else
+                                {
+                                    <textarea class="form-control answer-input" name="answers[@question.Id]"
+                                              rows="3" placeholder="Type your answer here..."></textarea>
+                                }
+                            </div>
+                        </div>
+                        idx++;
+                    }
+                </div>
+
+                <div class="text-center mt-4 mb-4">
+                    <button type="submit" class="btn btn-success btn-lg" onclick="return confirm('Submit exam?')">
+                        Submit Exam
+                    </button>
+                </div>
+            </form>
+        </div>
+        <div class="col-md-3">
+            <div class="card sticky-top" style="top: 80px;">
+                <div class="card-body">
+                    <h6>Question Navigator</h6>
+                    <div id="questionNav" class="d-flex flex-wrap gap-2">
+                        @{ var i = 0; }
+                        @foreach (var question in Model.Questions)
+                        {
+                            <a href="#q-@question.Id" class="btn btn-outline-secondary btn-sm nav-btn"
+                               data-index="@i" id="nav-@i">@(i + 1)</a>
+                            i++;
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        let timeLeft = @Model.DurationMinutes * 60;
+        let totalQuestions = @Model.Questions.Count;
+
+        function updateTimer() {
+            const mins = Math.floor(timeLeft / 60);
+            const secs = timeLeft % 60;
+            document.getElementById('timer').textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+            if (timeLeft <= 0) {
+                document.getElementById('examForm').submit();
+            }
+            timeLeft--;
+        }
+
+        setInterval(updateTimer, 1000);
+
+        function updateProgress() {
+            let answered = 0;
+            document.querySelectorAll('.answer-input').forEach(input => {
+                if (input.type === 'radio') {
+                    if (input.checked) answered++;
+                } else if (input.value.trim()) {
+                    answered++;
+                }
+            });
+            document.getElementById('progressCount').textContent = answered;
+        }
+
+        document.querySelectorAll('.answer-input').forEach(input => {
+            input.addEventListener('change', updateProgress);
+            input.addEventListener('input', updateProgress);
+        });
+
+        // Restore auto-saved session answers if available
+        (function restoreSavedAnswers() {
+            try {
+                const saved = @Html.Raw(ViewBag.SavedAnswersJson ?? "{}");
+                Object.keys(saved).forEach(qId => {
+                    const val = saved[qId];
+                    if (!val) return;
+                    const card = document.getElementById('q-' + qId);
+                    if (!card) return;
+                    const radio = Array.from(card.querySelectorAll('.answer-input[type="radio"]')).find(r => r.value === val);
+                    if (radio) {
+                        radio.checked = true;
+                    } else {
+                        const textInput = card.querySelector('.answer-input:not([type="radio"])');
+                        if (textInput) textInput.value = val;
+                    }
+                });
+                updateProgress();
+            } catch (e) { console.warn('Could not restore saved session progress', e); }
+        })();
+
+        // Auto-save every 10 seconds
+        setInterval(async () => {
+            const answers = {};
+            document.querySelectorAll('.question-card').forEach(card => {
+                const cardId = card.id.replace('q-', '');
+                const radio = card.querySelector('.answer-input[type="radio"]:checked');
+                const textInput = card.querySelector('.answer-input:not([type="radio"])');
+                answers[cardId] = radio ? radio.value : (textInput ? textInput.value : '');
+            });
+
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+
+            await fetch('/Student/Exam/SaveProgress?examId=@Model.Id', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'RequestVerificationToken': token || ''
+                },
+                body: JSON.stringify(answers)
+            });
+        }, 10000);
+    </script>
+}

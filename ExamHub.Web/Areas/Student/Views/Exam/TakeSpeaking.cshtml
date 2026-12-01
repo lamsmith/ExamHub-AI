@@ -1,0 +1,181 @@
+@using ExamHub.Domain.Entities
+@model Exam
+@{
+    ViewData["Title"] = Model.Title + " - Speaking";
+}
+
+<div class="container mt-3">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5>@Model.Title - Speaking Module</h5>
+        <div>
+            <span class="badge bg-info">Progress: <span id="progressCount">0</span>/@Model.Questions.Count</span>
+            <span class="badge bg-danger" id="timer" style="font-size: 1.1rem;">@Model.DurationMinutes:00</span>
+        </div>
+    </div>
+
+    <form id="examForm" asp-area="Student" asp-controller="Exam" asp-action="Submit" method="post">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="examId" value="@Model.Id" />
+
+        <div id="questionsContainer">
+            @{ var idx = 0; }
+            @foreach (var question in Model.Questions)
+            {
+                <div class="card mb-3 question-card" id="q-@question.Id">
+                    <div class="card-body">
+                        <h6 class="text-primary">Question @(idx + 1) <span class="badge bg-secondary">@question.Type</span></h6>
+                        <p class="fw-bold">@question.PromptText</p>
+
+                        <div class="card bg-light mb-2">
+                            <div class="card-body">
+                                <div class="d-flex align-items-center gap-3">
+                                    <button type="button" class="btn btn-danger record-btn"
+                                            data-question="@question.Id" onclick="startRecording(this)">
+                                        <i class="bi bi-mic"></i> Record
+                                    </button>
+                                    <button type="button" class="btn btn-secondary stop-btn"
+                                            data-question="@question.Id" onclick="stopRecording(this)" disabled>
+                                        <i class="bi bi-stop-circle"></i> Stop
+                                    </button>
+                                    <button type="button" class="btn btn-info preview-btn"
+                                            data-question="@question.Id" onclick="previewRecording(this)" disabled>
+                                        <i class="bi bi-play-circle"></i> Preview
+                                    </button>
+                                </div>
+                                <div class="mt-2">
+                                    <span class="recording-status text-muted" data-question="@question.Id"></span>
+                                </div>
+                                <audio class="preview-audio" data-question="@question.Id" controls style="display:none; width:100%;"></audio>
+                            </div>
+                        </div>
+
+                        <input type="hidden" class="audio-path-input" name="answers[@question.Id]" value="" />
+                    </div>
+                </div>
+                idx++;
+            }
+        </div>
+
+        <div class="text-center mt-4 mb-4">
+            <button type="submit" class="btn btn-success btn-lg">Submit Exam</button>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <script>
+        let timeLeft = @Model.DurationMinutes * 60;
+        let mediaRecorder = null;
+        let audioChunks = {};
+        let currentStream = null;
+
+        function updateTimer() {
+            const mins = Math.floor(timeLeft / 60);
+            const secs = timeLeft % 60;
+            document.getElementById('timer').textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
+            if (timeLeft <= 0) document.getElementById('examForm').submit();
+            timeLeft--;
+        }
+
+        setInterval(updateTimer, 1000);
+
+        async function startRecording(btn) {
+            const questionId = btn.dataset.question;
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                currentStream = stream;
+                audioChunks[questionId] = [];
+
+                mediaRecorder = new MediaRecorder(stream);
+                mediaRecorder.ondataavailable = (event) => {
+                    audioChunks[questionId].push(event.data);
+                };
+
+                mediaRecorder.onstop = async () => {
+                    const blob = new Blob(audioChunks[questionId], { type: 'audio/webm' });
+                    const formData = new FormData();
+                    formData.append('audio', blob, `recording-${questionId}.webm`);
+                    formData.append('questionId', questionId);
+
+                    const statusEl = document.querySelector(`.recording-status[data-question="${questionId}"]`);
+                    statusEl.textContent = 'Uploading...';
+
+                    try {
+                        const response = await fetch('/Student/Exam/UploadAudio', {
+                            method: 'POST',
+                            body: formData
+                        });
+                        const result = await response.json();
+                        if (result.filePath) {
+                            document.querySelector(`.audio-path-input[name="answers[${questionId}]"]`).value = result.filePath;
+                            statusEl.textContent = 'Recording saved!';
+
+                            const previewAudio = document.querySelector(`.preview-audio[data-question="${questionId}"]`);
+                            previewAudio.src = result.filePath;
+                            previewAudio.style.display = 'block';
+                            previewAudio.disabled = false;
+
+                            updateProgress();
+                        } else {
+                            statusEl.textContent = 'Upload failed. Please retry.';
+                        }
+                    } catch (e) {
+                        statusEl.textContent = 'Upload failed: ' + e.message;
+                    }
+
+                    stream.getTracks().forEach(track => track.stop());
+                };
+
+                mediaRecorder.start();
+                btn.disabled = true;
+                btn.nextElementSibling.disabled = false;
+                document.querySelector(`.recording-status[data-question="${questionId}"]`).textContent = 'Recording...';
+
+            } catch (e) {
+                alert('Microphone access denied. Please allow microphone permissions.');
+            }
+        }
+
+        function stopRecording(btn) {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+            }
+            btn.disabled = true;
+            btn.previousElementSibling.disabled = false;
+        }
+
+        function previewRecording(btn) {
+            const questionId = btn.dataset.question;
+            const audio = document.querySelector(`.preview-audio[data-question="${questionId}"]`);
+            if (audio.src) {
+                audio.play();
+            }
+        }
+
+        function updateProgress() {
+            let answered = 0;
+            document.querySelectorAll('.audio-path-input').forEach(input => {
+                if (input.value.trim()) answered++;
+            });
+            document.getElementById('progressCount').textContent = answered;
+        }
+
+        setInterval(async () => {
+            const answers = {};
+            document.querySelectorAll('.question-card').forEach(card => {
+                const name = card.querySelector('.audio-path-input')?.name;
+                const match = name?.match(/answers\[([^\]]+)\]/);
+                if (match) {
+                    answers[match[1]] = card.querySelector('.audio-path-input')?.value || '';
+                }
+            });
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+            await fetch('/Student/Exam/SaveProgress?examId=@Model.Id', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': token || '' },
+                body: JSON.stringify(answers)
+            });
+        }, 10000);
+    </script>
+}

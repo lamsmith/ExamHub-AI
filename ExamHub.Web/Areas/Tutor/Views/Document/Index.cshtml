@@ -1,0 +1,102 @@
+@using ExamHub.Domain.Entities
+@model List<Exam>
+@{
+    ViewData["Title"] = "Tutor Portal - Manage Exams";
+}
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2><i class="bi bi-journal-richtext me-2"></i>Tutor Exam Management</h2>
+            <p class="text-muted mb-0">Upload PDFs to generate AI exams, edit questions, publish assessments, and grade student submissions.</p>
+        </div>
+        <div class="d-flex gap-2">
+            <a asp-area="Tutor" asp-controller="Document" asp-action="Submissions" class="btn btn-outline-primary">
+                <i class="bi bi-check2-square me-1"></i>Student Submissions
+            </a>
+            <a asp-area="Tutor" asp-controller="Document" asp-action="Upload" class="btn btn-primary">
+                <i class="bi bi-file-earmark-plus me-1"></i>Upload PDF &amp; Generate Exam
+            </a>
+        </div>
+    </div>
+
+    @if (!Model.Any())
+    {
+        <div class="alert alert-info">
+            <h5>No exams created yet</h5>
+            <p class="mb-2">Upload a PDF document to automatically extract passages and generate questions.</p>
+            <a asp-area="Tutor" asp-controller="Document" asp-action="Upload" class="btn btn-primary btn-sm">Create First Exam</a>
+        </div>
+    }
+    else
+    {
+        <div class="card shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Exam Title</th>
+                            <th>Module</th>
+                            <th>Status</th>
+                            <th>Questions</th>
+                            <th>Duration</th>
+                            <th>Submissions</th>
+                            <th>Created</th>
+                            <th class="text-end">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var exam in Model)
+                        {
+                            <tr>
+                                <td>
+                                    <div class="fw-bold">@exam.Title</div>
+                                    <small class="text-muted">@exam.Description</small>
+                                </td>
+                                <td><span class="badge bg-info text-dark">@exam.ModuleType</span></td>
+                                <td>
+                                    <span class="badge bg-@(exam.IsPublished ? "success" : "warning text-dark")">
+                                        @(exam.IsPublished ? "Published" : "Draft")
+                                    </span>
+                                </td>
+                                <td>@exam.Questions.Count</td>
+                                <td>@exam.DurationMinutes min</td>
+                                <td>
+                                    <a asp-area="Tutor" asp-controller="Document" asp-action="Submissions" asp-route-examId="@exam.Id"
+                                       class="badge bg-secondary text-decoration-none">
+                                        @exam.ExamResults.Count attempt(s)
+                                    </a>
+                                </td>
+                                <td><small class="text-muted">@exam.CreatedAt.ToString("MMM dd, yyyy")</small></td>
+                                <td class="text-end">
+                                    <div class="d-inline-flex gap-1">
+                                        <a asp-area="Tutor" asp-controller="Document" asp-action="Review" asp-route-examId="@exam.Id"
+                                           class="btn btn-sm btn-outline-primary">
+                                            <i class="bi bi-pencil-square"></i> Edit / Review
+                                        </a>
+                                        @if (exam.IsPublished)
+                                        {
+                                            <form asp-area="Tutor" asp-controller="Document" asp-action="Unpublish" method="post" class="d-inline">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="examId" value="@exam.Id" />
+                                                <button type="submit" class="btn btn-sm btn-outline-warning">Unpublish</button>
+                                            </form>
+                                        }
+                                        <form asp-area="Tutor" asp-controller="Document" asp-action="Delete" method="post" class="d-inline"
+                                              onsubmit="return confirm('Delete this exam and all associated questions?');">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="examId" value="@exam.Id" />
+                                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>

@@ -1,0 +1,62 @@
+@using ExamHub.Domain.Entities
+@model List<Exam>
+@{
+    ViewData["Title"] = "Available Exams";
+}
+
+<div class="container mt-4">
+    <h2>Available Exams</h2>
+    <p class="text-muted">Select an exam to begin your assessment.</p>
+
+    @if (!Model.Any())
+    {
+        <div class="alert alert-info">
+            <h5>No exams available</h5>
+            <p>Check back later for new exam content.</p>
+        </div>
+    }
+    else
+    {
+        <div class="row">
+            @foreach (var exam in Model)
+            {
+                <div class="col-md-6 col-lg-4 mb-4">
+                    <div class="card h-100">
+                        <div class="card-body">
+                            <h5 class="card-title">@exam.Title</h5>
+                            <span class="badge bg-info mb-2">@exam.ModuleType</span>
+                            <p class="card-text">@exam.Description</p>
+                            <ul class="list-unstyled small text-muted">
+                                <li>Duration: @exam.DurationMinutes minutes</li>
+                                <li>Questions: @exam.Questions.Count</li>
+                                <li>Pass: @exam.PassPercentage%</li>
+                            </ul>
+                        </div>
+                        <div class="card-footer bg-transparent">
+                            @if (exam.ModuleType == ExamHub.Domain.Enums.ExamModuleType.Reading)
+                            {
+                                <a asp-area="Student" asp-controller="Exam" asp-action="TakeReading"
+                                   asp-route-examId="@exam.Id" class="btn btn-primary w-100">Start Exam</a>
+                            }
+                            else if (exam.ModuleType == ExamHub.Domain.Enums.ExamModuleType.Listening)
+                            {
+                                <a asp-area="Student" asp-controller="Exam" asp-action="TakeListening"
+                                   asp-route-examId="@exam.Id" class="btn btn-primary w-100">Start Exam</a>
+                            }
+                            else if (exam.ModuleType == ExamHub.Domain.Enums.ExamModuleType.Speaking)
+                            {
+                                <a asp-area="Student" asp-controller="Exam" asp-action="TakeSpeaking"
+                                   asp-route-examId="@exam.Id" class="btn btn-primary w-100">Start Exam</a>
+                            }
+                            else
+                            {
+                                <a asp-area="Student" asp-controller="Exam" asp-action="TakeGeneral"
+                                   asp-route-examId="@exam.Id" class="btn btn-primary w-100">Start Exam</a>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>

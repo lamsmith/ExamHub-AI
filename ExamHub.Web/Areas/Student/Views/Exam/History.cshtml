@@ -1,0 +1,99 @@
+@using ExamHub.Domain.Entities
+@model List<ExamResult>
+@{
+    ViewData["Title"] = "My Exam Results & History";
+}
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2><i class="bi bi-clock-history me-2"></i>My Exam History</h2>
+            <p class="text-muted mb-0">Track your completed assessments, score progression, and predicted IELTS bands.</p>
+        </div>
+        <a asp-area="Student" asp-controller="Exam" asp-action="Index" class="btn btn-primary">
+            <i class="bi bi-play-circle me-1"></i>Take Another Exam
+        </a>
+    </div>
+
+    @if (!Model.Any())
+    {
+        <div class="alert alert-info">
+            <h5>No completed exams yet</h5>
+            <p class="mb-2">Start your first assessment to see your score breakdown and band prediction here.</p>
+            <a asp-area="Student" asp-controller="Exam" asp-action="Index" class="btn btn-primary btn-sm">Browse Available Exams</a>
+        </div>
+    }
+    else
+    {
+        var avgPercent = Model.Average(r => r.MaxScore > 0 ? (double)(r.TotalScore / r.MaxScore * 100m) : 0.0);
+        <div class="row mb-4">
+            <div class="col-md-4">
+                <div class="card text-center border-primary">
+                    <div class="card-body">
+                        <h6 class="text-muted">Exams Completed</h6>
+                        <h3 class="text-primary mb-0">@Model.Count</h3>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card text-center border-success">
+                    <div class="card-body">
+                        <h6 class="text-muted">Average Accuracy</h6>
+                        <h3 class="text-success mb-0">@avgPercent.ToString("F1")%</h3>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card text-center border-info">
+                    <div class="card-body">
+                        <h6 class="text-muted">Latest Predicted Band</h6>
+                        <h4 class="text-info mb-0">@Model.First().PredictedBandOrGrade</h4>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card shadow-sm">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Exam</th>
+                            <th>Module</th>
+                            <th>Score</th>
+                            <th>Percentage</th>
+                            <th>Predicted Band</th>
+                            <th>Completed At</th>
+                            <th class="text-end">Details</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var result in Model)
+                        {
+                            var pct = result.MaxScore > 0 ? (result.TotalScore / result.MaxScore * 100m) : 0m;
+                            var passed = (double)pct >= result.Exam.PassPercentage;
+                            <tr>
+                                <td class="fw-bold">@result.Exam.Title</td>
+                                <td><span class="badge bg-info text-dark">@result.Exam.ModuleType</span></td>
+                                <td>@result.TotalScore / @result.MaxScore</td>
+                                <td>
+                                    <span class="badge bg-@(passed ? "success" : "danger")">
+                                        @pct.ToString("F1")%
+                                    </span>
+                                </td>
+                                <td><span class="fw-semibold text-primary">@result.PredictedBandOrGrade</span></td>
+                                <td><small class="text-muted">@result.CompletedAt.ToString("MMM dd, yyyy HH:mm")</small></td>
+                                <td class="text-end">
+                                    <a asp-area="Student" asp-controller="Exam" asp-action="Result" asp-route-resultId="@result.Id"
+                                       class="btn btn-sm btn-outline-primary">
+                                        View Breakdown
+                                    </a>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
