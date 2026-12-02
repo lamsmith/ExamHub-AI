@@ -77,6 +77,15 @@ public class LoginModel : PageModel
             if (result.Succeeded)
             {
                 _logger.LogInformation("User logged in.");
+                var signedInUser = await _signInManager.UserManager.FindByEmailAsync(Input.Email);
+                if (signedInUser != null)
+                {
+                    var isStudent = await _signInManager.UserManager.IsInRoleAsync(signedInUser, "Student");
+                    if (!isStudent && returnUrl.StartsWith("/Student", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return LocalRedirect("~/");
+                    }
+                }
                 return LocalRedirect(returnUrl);
             }
             if (result.RequiresTwoFactor)
