@@ -9,7 +9,7 @@ namespace ExamHub.Infrastructure.Persistence;
 
 public static class DbInitializer
 {
-    public static async Task SeedAsync(IServiceProvider services)
+    public static async Task SeedAsync(IServiceProvider services, bool seedDevelopmentDemoData = false)
     {
         using var scope = services.CreateScope();
         var provider = scope.ServiceProvider;
@@ -39,13 +39,16 @@ public static class DbInitializer
                 }
             }
 
-            await EnsureUserAsync(userManager, "admin@examhub.local", "Admin123!", "Admin");
-            await EnsureUserAsync(userManager, "tutor@examhub.local", "Tutor123!", "Tutor");
-            var student = await EnsureUserAsync(userManager, "student@examhub.local", "Student123!", "Student");
-
-            if (!await context.Exams.AnyAsync())
+            if (seedDevelopmentDemoData)
             {
-                await SeedSampleExamsAsync(context, student.Id);
+                await EnsureUserAsync(userManager, "admin@examhub.local", "Admin123!", "Admin");
+                await EnsureUserAsync(userManager, "tutor@examhub.local", "Tutor123!", "Tutor");
+                var student = await EnsureUserAsync(userManager, "student@examhub.local", "Student123!", "Student");
+
+                if (!await context.Exams.AnyAsync())
+                {
+                    await SeedSampleExamsAsync(context, student.Id);
+                }
             }
         }
         catch (Exception ex)

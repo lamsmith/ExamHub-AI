@@ -1,7 +1,9 @@
 @using ExamHub.Domain.Entities
+@using Markdig
 @model Exam
 @{
     ViewData["Title"] = Model.Title + " - Reading";
+    var markdownPipeline = new MarkdownPipelineBuilder().DisableHtml().Build();
     var passages = Model.Questions
         .Where(q => q.Passage != null)
         .Select(q => q.Passage!)
@@ -37,7 +39,7 @@
                     {
                         <div class="mb-4">
                             <h6 class="text-decoration-underline">@passage.Title</h6>
-                            @Html.Raw(Markdig.Markdown.ToHtml(passage.ContentMarkdown))
+                            @Html.Raw(Markdown.ToHtml(passage.ContentMarkdown, markdownPipeline))
                         </div>
                     }
                 }
@@ -67,7 +69,15 @@
 
                             @if (question.Type == ExamHub.Domain.Enums.QuestionType.MultipleChoice && !string.IsNullOrEmpty(question.OptionsJson))
                             {
-                                var options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                                List<string> options;
+                                try
+                                {
+                                    options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                                }
+                                catch
+                                {
+                                    options = new List<string>();
+                                }
                                 @foreach (var option in options)
                                 {
                                     <div class="form-check">

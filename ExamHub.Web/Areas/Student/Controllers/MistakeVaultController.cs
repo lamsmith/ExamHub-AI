@@ -4,11 +4,12 @@ using ExamHub.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace ExamHub.Web.Areas.Student.Controllers;
 
 [Area("Student")]
-[Authorize]
+[Authorize(Roles = "Student")]
 public class MistakeVaultController : Controller
 {
     private readonly ApplicationDbContext _context;
@@ -47,13 +48,54 @@ public class MistakeVaultController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
+    public async Task<IActionResult> CheckAnswer(Guid questionId, string submittedAnswer, CancellationToken ct)
+    {
+        var userId = _userManager.GetUserId(User);
+        if (string.IsNullOrEmpty(userId)) return Unauthorized();
+
+        var item = await _context.MistakeVaultItems
+            .Include(m => m.Question)
+            .FirstOrDefaultAsync(m => m.UserId == userId && m.QuestionId == questionId, ct);
+
+        if (item == null) return NotFound();
+
+        var isCorrect = string.Equals(
+            item.Question.CorrectAnswer.Trim(),
+            (submittedAnswer ?? string.Empty).Trim(),
+            StringComparison.OrdinalIgnoreCase);
+
+        await _spacedRepetitionService.ReviewItemAsync(userId, questionId, isCorrect);
+
+        return Json(new
+        {
+            success = true,
+            isCorrect,
+            correctAnswer = item.Question.CorrectAnswer,
+            explanation = item.Question.Explanation ?? string.Empty
+        });
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<IActionResult> Review(Guid questionId, bool isCorrect, CancellationToken ct)
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
+        var item = await _context.MistakeVaultItems
+            .Include(m => m.Question)
+            .FirstOrDefaultAsync(m => m.UserId == userId && m.QuestionId == questionId, ct);
+
+        if (item == null) return NotFound();
+
         await _spacedRepetitionService.ReviewItemAsync(userId, questionId, isCorrect);
 
-        return Json(new { success = true });
+        return Json(new
+        {
+            success = true,
+            isCorrect,
+            correctAnswer = item.Question.CorrectAnswer,
+            explanation = item.Question.Explanation ?? string.Empty
+        });
     }
 }

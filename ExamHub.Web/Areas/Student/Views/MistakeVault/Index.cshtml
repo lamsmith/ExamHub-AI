@@ -10,7 +10,7 @@
     @Html.AntiForgeryToken()
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
-            <h2><i class="bi bi-Safe2 me-2"></i>Mistake Vault (Spaced Repetition)</h2>
+            <h2><i class="bi bi-arrow-repeat me-2"></i>Mistake Vault (Spaced Repetition)</h2>
             <p class="text-muted mb-0">Review your past mistakes at expanding intervals (1 day &rarr; 3 days &rarr; 7 days &rarr; Mastered).</p>
         </div>
     </div>
@@ -57,8 +57,7 @@
             @foreach (var item in Model)
             {
                 <div class="col-md-6 mb-4">
-                    <div class="card h-100 shadow-sm border-warning" id="vault-@item.Id"
-                         data-correct="@item.Question.CorrectAnswer">
+                    <div class="card h-100 shadow-sm border-warning" id="vault-@item.Id">
                         <div class="card-body">
                             <div class="d-flex justify-content-between mb-2">
                                 <span class="badge bg-warning text-dark">Due for Review</span>
@@ -69,7 +68,15 @@
                             <div class="mt-3">
                                 @if (item.Question.Type == QuestionType.MultipleChoice && !string.IsNullOrEmpty(item.Question.OptionsJson))
                                 {
-                                    var opts = System.Text.Json.JsonSerializer.Deserialize<List<string>>(item.Question.OptionsJson) ?? new List<string>();
+                                    List<string> opts;
+                                    try
+                                    {
+                                        opts = System.Text.Json.JsonSerializer.Deserialize<List<string>>(item.Question.OptionsJson) ?? new List<string>();
+                                    }
+                                    catch
+                                    {
+                                        opts = new List<string>();
+                                    }
                                     @foreach (var opt in opts)
                                     {
                                         <div class="form-check">
@@ -99,11 +106,10 @@
 
                             <div id="reveal-@item.Id" class="mt-3 p-3 rounded bg-light border d-none">
                                 <div id="verdict-@item.Id" class="fw-bold mb-1"></div>
-                                <div class="small"><strong>Correct Answer:</strong> @item.Question.CorrectAnswer</div>
-                                @if (!string.IsNullOrEmpty(item.Question.Explanation))
-                                {
-                                    <div class="small text-muted mt-1"><strong>Explanation:</strong> @item.Question.Explanation</div>
-                                }
+                                <div class="small"><strong>Correct Answer:</strong> <span id="correct-ans-@item.Id"></span></div>
+                                <div id="explanation-wrap-@item.Id" class="small text-muted mt-1 d-none">
+                                    <strong>Explanation:</strong> <span id="explanation-text-@item.Id"></span>
+                                </div>
                             </div>
                         </div>
                         <div class="card-footer bg-transparent">
@@ -112,13 +118,9 @@
                                         onclick="checkAndReview('@item.QuestionId', '@item.Id')">
                                     Check &amp; Submit Answer
                                 </button>
-                                <button type="button" class="btn btn-outline-success btn-sm"
-                                        onclick="reviewItem('@item.QuestionId', true, '@item.Id')">
-                                    Got it Right
-                                </button>
                                 <button type="button" class="btn btn-outline-danger btn-sm"
-                                        onclick="reviewItem('@item.QuestionId', false, '@item.Id')">
-                                    Still Wrong
+                                        onclick="markStillWrong('@item.QuestionId', '@item.Id')">
+                                    Reveal Answer
                                 </button>
                             </div>
                         </div>
@@ -149,7 +151,6 @@
     <script>
         async function checkAndReview(questionId, cardId) {
             const card = document.getElementById('vault-' + cardId);
-            const expected = (card.dataset.correct || '').trim();
             const radio = card.querySelector(`input[name="vault_${cardId}"]:checked`);
             const textInput = document.getElementById('answer-' + cardId);
             const userVal = (radio ? radio.value : (textInput ? textInput.value : '')).trim();
@@ -159,45 +160,75 @@
                 return;
             }
 
-            const isCorrect = userVal.toLowerCase() === expected.toLowerCase();
-            await reviewItem(questionId, isCorrect, cardId, true);
-        }
-
-        async function reviewItem(questionId, isCorrect, cardId, showVerdict = true) {
             const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
             try {
+                const body = new URLSearchParams({ questionId, submittedAnswer: userVal });
+                const response = await fetch('/Student/MistakeVault/CheckAnswer', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        'RequestVerificationToken': token || ''
+                    },
+                    body: body.toString()
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    renderReviewResult(cardId, data);
+                }
+            } catch (e) {
+                alert('Error: ' + e.message);
+            }
+        }
+
+        async function markStillWrong(questionId, cardId) {
+            const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
+            try {
+                const body = new URLSearchParams({ questionId, isCorrect: 'false' });
                 const response = await fetch('/Student/MistakeVault/Review', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/x-www-form-urlencoded',
                         'RequestVerificationToken': token || ''
                     },
-                    body: `questionId=${questionId}&isCorrect=${isCorrect}`
+                    body: body.toString()
                 });
 
                 if (response.ok) {
-                    const card = document.getElementById('vault-' + cardId);
-                    const reveal = document.getElementById('reveal-' + cardId);
-                    const verdict = document.getElementById('verdict-' + cardId);
-                    reveal.classList.remove('d-none');
-
-                    card.classList.remove('border-warning');
-                    if (isCorrect) {
-                        card.classList.add('border-success');
-                        verdict.className = 'fw-bold mb-1 text-success';
-                        verdict.textContent = '✓ Correct! Scheduled interval advanced.';
-                        document.getElementById('actions-' + cardId).innerHTML =
-                            '<span class="text-success fw-semibold">Reviewed correctly! Next review interval extended.</span>';
-                    } else {
-                        card.classList.add('border-danger');
-                        verdict.className = 'fw-bold mb-1 text-danger';
-                        verdict.textContent = '✗ Not quite right. Reset to 1-day review interval.';
-                        document.getElementById('actions-' + cardId).innerHTML =
-                            '<span class="text-danger fw-semibold">Scheduled for review again tomorrow.</span>';
-                    }
+                    const data = await response.json();
+                    renderReviewResult(cardId, data);
                 }
             } catch (e) {
                 alert('Error: ' + e.message);
+            }
+        }
+
+        function renderReviewResult(cardId, data) {
+            const card = document.getElementById('vault-' + cardId);
+            const reveal = document.getElementById('reveal-' + cardId);
+            const verdict = document.getElementById('verdict-' + cardId);
+            document.getElementById('correct-ans-' + cardId).textContent = data.correctAnswer || '';
+
+            if (data.explanation) {
+                document.getElementById('explanation-text-' + cardId).textContent = data.explanation;
+                document.getElementById('explanation-wrap-' + cardId).classList.remove('d-none');
+            }
+
+            reveal.classList.remove('d-none');
+            card.classList.remove('border-warning');
+
+            if (data.isCorrect) {
+                card.classList.add('border-success');
+                verdict.className = 'fw-bold mb-1 text-success';
+                verdict.textContent = '✓ Correct! Scheduled interval advanced.';
+                document.getElementById('actions-' + cardId).innerHTML =
+                    '<span class="text-success fw-semibold">Reviewed correctly! Next review interval extended.</span>';
+            } else {
+                card.classList.add('border-danger');
+                verdict.className = 'fw-bold mb-1 text-danger';
+                verdict.textContent = '✗ Not quite right. Reset to 1-day review interval.';
+                document.getElementById('actions-' + cardId).innerHTML =
+                    '<span class="text-danger fw-semibold">Scheduled for review again tomorrow.</span>';
             }
         }
     </script>

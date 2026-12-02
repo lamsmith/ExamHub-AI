@@ -1,9 +1,9 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text;
 using System.Text.Encodings.Web;
+using ExamHub.Infrastructure.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.UI.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.WebUtilities;
@@ -18,7 +18,7 @@ public class RegisterModel : PageModel
     private readonly IUserStore<IdentityUser> _userStore;
     private readonly IUserEmailStore<IdentityUser> _emailStore;
     private readonly ILogger<RegisterModel> _logger;
-    private readonly IEmailSender _emailSender;
+    private readonly IEmailOutboxService _emailService;
 
     public RegisterModel(
         UserManager<IdentityUser> userManager,
@@ -26,7 +26,7 @@ public class RegisterModel : PageModel
         IUserStore<IdentityUser> userStore,
         SignInManager<IdentityUser> signInManager,
         ILogger<RegisterModel> logger,
-        IEmailSender emailSender)
+        IEmailOutboxService emailService)
     {
         _userManager = userManager;
         _roleManager = roleManager;
@@ -34,7 +34,7 @@ public class RegisterModel : PageModel
         _emailStore = (IUserEmailStore<IdentityUser>)_userStore;
         _signInManager = signInManager;
         _logger = logger;
-        _emailSender = emailSender;
+        _emailService = emailService;
     }
 
     [BindProperty]
@@ -52,7 +52,7 @@ public class RegisterModel : PageModel
         public string Email { get; set; } = string.Empty;
 
         [Required]
-        [StringLength(100, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 6)]
+        [StringLength(100, ErrorMessage = "The {0} must be at least {2} and at max {1} characters long.", MinimumLength = 8)]
         [DataType(DataType.Password)]
         [Display(Name = "Password")]
         public string Password { get; set; } = string.Empty;
@@ -61,10 +61,6 @@ public class RegisterModel : PageModel
         [Display(Name = "Confirm Password")]
         [Compare("Password", ErrorMessage = "The password and confirmation password do not match.")]
         public string ConfirmPassword { get; set; } = string.Empty;
-
-        [Required]
-        [Display(Name = "Account Role")]
-        public string Role { get; set; } = "Student";
     }
 
     public async Task OnGetAsync(string? returnUrl = null)
@@ -91,14 +87,15 @@ public class RegisterModel : PageModel
 
         if (result.Succeeded)
         {
-            _logger.LogInformation("User {Email} created a new account with password.", Input.Email);
+            _logger.LogInformation("New Student account created for {Email}.", Input.Email);
 
-            var selectedRole = Input.Role == "Tutor" ? "Tutor" : "Student";
-            if (!await _roleManager.RoleExistsAsync(selectedRole))
+            // Always assign least-privilege Student role on self-registration; Tutor/Admin roles are assigned only by Admins.
+            const string defaultRole = "Student";
+            if (!await _roleManager.RoleExistsAsync(defaultRole))
             {
-                await _roleManager.CreateAsync(new IdentityRole(selectedRole));
+                await _roleManager.CreateAsync(new IdentityRole(defaultRole));
             }
-            await _userManager.AddToRoleAsync(user, selectedRole);
+            await _userManager.AddToRoleAsync(user, defaultRole);
 
             var userId = await _userManager.GetUserIdAsync(user);
             var code = await _userManager.GenerateEmailConfirmationTokenAsync(user);
@@ -110,14 +107,19 @@ public class RegisterModel : PageModel
                 values: new { area = "Identity", userId, code, returnUrl },
                 protocol: Request.Scheme) ?? $"/Identity/Account/ConfirmEmail?userId={userId}&code={code}";
 
-            await _emailSender.SendEmailAsync(
+            var delivery = await _emailService.SendEmailWithResultAsync(
                 Input.Email,
                 "Confirm your ExamHub email address",
-                $"<p>Welcome to <strong>ExamHub</strong>! Your account has been created with the <strong>{selectedRole}</strong> role.</p>" +
+                $"<p>Welcome to <strong>ExamHub</strong>!</p>" +
                 $"<p>Please verify your email address by clicking the button below:</p>" +
                 $"<p><a href='{HtmlEncoder.Default.Encode(callbackUrl)}' style='display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;'>Verify My Email Address</a></p>");
 
-            return RedirectToPage("RegisterConfirmation", new { email = Input.Email, returnUrl });
+            if (!delivery.Succeeded)
+            {
+                TempData["EmailDeliveryWarning"] = "We could not deliver the verification email right now. Please contact an administrator or retry shortly.";
+            }
+
+            return RedirectToPage("RegisterConfirmation", new { email = Input.Email });
         }
 
         foreach (var error in result.Errors)

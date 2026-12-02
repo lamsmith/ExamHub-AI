@@ -21,23 +21,20 @@ public class SmtpRuntimeSettings
         !string.IsNullOrWhiteSpace(SmtpPass);
 }
 
+public record EmailDeliveryResult(bool Succeeded, string? ErrorMessage = null);
+
 public interface IEmailOutboxService
 {
     SmtpRuntimeSettings GetSmtpSettings();
-    void UpdateSmtpSettings(SmtpRuntimeSettings settings);
-    string? LastDeliveryError { get; }
-    string? LastConfirmationUrl { get; }
+    Task<EmailDeliveryResult> SendEmailWithResultAsync(string email, string subject, string htmlMessage);
     Task SendEmailAsync(string email, string subject, string htmlMessage);
 }
 
 public class ConfigurableEmailSender : IEmailOutboxService
 {
+    private static readonly object DotEnvLock = new();
     private readonly IConfiguration _configuration;
     private readonly ILogger<ConfigurableEmailSender> _logger;
-    private SmtpRuntimeSettings? _manualOverride;
-
-    public string? LastDeliveryError { get; private set; }
-    public string? LastConfirmationUrl { get; private set; }
 
     public ConfigurableEmailSender(
         IConfiguration configuration,
@@ -51,11 +48,6 @@ public class ConfigurableEmailSender : IEmailOutboxService
     {
         ReloadDotEnvFiles();
 
-        if (_manualOverride is { IsConfigured: true })
-        {
-            return _manualOverride;
-        }
-
         return new SmtpRuntimeSettings
         {
             SmtpHost = FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_HOST"), _configuration["Email:SmtpHost"], "smtp.gmail.com"),
@@ -68,35 +60,20 @@ public class ConfigurableEmailSender : IEmailOutboxService
         };
     }
 
-    public void UpdateSmtpSettings(SmtpRuntimeSettings settings)
-    {
-        _manualOverride = settings;
-        LastDeliveryError = null;
-
-        Environment.SetEnvironmentVariable("SMTP_HOST", settings.SmtpHost);
-        Environment.SetEnvironmentVariable("SMTP_PORT", settings.SmtpPort.ToString());
-        Environment.SetEnvironmentVariable("SMTP_USER", settings.SmtpUser);
-        Environment.SetEnvironmentVariable("SMTP_PASS", settings.SmtpPass);
-        Environment.SetEnvironmentVariable("SMTP_FROM", settings.FromAddress);
-        Environment.SetEnvironmentVariable("SMTP_FROM_NAME", settings.FromName);
-    }
-
     public async Task SendEmailAsync(string email, string subject, string htmlMessage)
     {
-        LastDeliveryError = null;
-        var settings = GetSmtpSettings();
+        await SendEmailWithResultAsync(email, subject, htmlMessage);
+    }
 
-        var match = System.Text.RegularExpressions.Regex.Match(htmlMessage, @"href\s*=\s*['""]([^'""]+)['""]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        if (match.Success)
-        {
-            LastConfirmationUrl = WebUtility.HtmlDecode(match.Groups[1].Value);
-        }
+    public async Task<EmailDeliveryResult> SendEmailWithResultAsync(string email, string subject, string htmlMessage)
+    {
+        var settings = GetSmtpSettings();
 
         if (!settings.IsConfigured)
         {
-            LastDeliveryError = "SMTP_USER and SMTP_PASS are not set in your .env file yet.";
-            _logger.LogWarning("Cannot deliver external email to {Email}: {Error}", email, LastDeliveryError);
-            return;
+            const string msg = "SMTP credentials (SMTP_USER and SMTP_PASS) are not configured in .env or environment variables.";
+            _logger.LogWarning("Cannot deliver external email to {Email}: {Error}", email, msg);
+            return new EmailDeliveryResult(false, msg);
         }
 
         var formattedHtml = WrapInEmailTemplate(subject, htmlMessage);
@@ -123,47 +100,52 @@ public class ConfigurableEmailSender : IEmailOutboxService
             mailMessage.To.Add(email);
 
             await client.SendMailAsync(mailMessage);
-            _logger.LogInformation("Real email successfully sent via SMTP ({Host}:{Port}) to {Email}", settings.SmtpHost, settings.SmtpPort, email);
+            _logger.LogInformation("Email successfully delivered via SMTP ({Host}:{Port}) to {Email}", settings.SmtpHost, settings.SmtpPort, email);
+            return new EmailDeliveryResult(true);
         }
         catch (Exception ex)
         {
-            LastDeliveryError = $"SMTP delivery failed ({settings.SmtpHost}:{settings.SmtpPort}): {ex.Message}";
+            var error = $"SMTP delivery failed ({settings.SmtpHost}:{settings.SmtpPort}): {ex.Message}";
             _logger.LogError(ex, "Failed to send email via SMTP to {Email}", email);
+            return new EmailDeliveryResult(false, error);
         }
     }
 
     public static void ReloadDotEnvFiles()
     {
-        var currentDir = Directory.GetCurrentDirectory();
-        var parentDir = Directory.GetParent(currentDir)?.FullName;
-
-        string[] candidatePaths =
-        [
-            Path.Combine(currentDir, ".env"),
-            parentDir != null ? Path.Combine(parentDir, ".env") : string.Empty
-        ];
-
-        foreach (var path in candidatePaths)
+        lock (DotEnvLock)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-                continue;
+            var currentDir = Directory.GetCurrentDirectory();
+            var parentDir = Directory.GetParent(currentDir)?.FullName;
 
-            foreach (var rawLine in File.ReadAllLines(path))
+            string[] candidatePaths =
+            [
+                Path.Combine(currentDir, ".env"),
+                parentDir != null ? Path.Combine(parentDir, ".env") : string.Empty
+            ];
+
+            foreach (var path in candidatePaths)
             {
-                var line = rawLine.Trim();
-                if (string.IsNullOrEmpty(line) || line.StartsWith('#'))
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
                     continue;
 
-                var eqIdx = line.IndexOf('=');
-                if (eqIdx <= 0)
-                    continue;
-
-                var key = line[..eqIdx].Trim();
-                var value = line[(eqIdx + 1)..].Trim().Trim('"', '\'');
-
-                if (!string.IsNullOrEmpty(value))
+                foreach (var rawLine in File.ReadAllLines(path))
                 {
-                    Environment.SetEnvironmentVariable(key, value);
+                    var line = rawLine.Trim();
+                    if (string.IsNullOrEmpty(line) || line.StartsWith('#'))
+                        continue;
+
+                    var eqIdx = line.IndexOf('=');
+                    if (eqIdx <= 0)
+                        continue;
+
+                    var key = line[..eqIdx].Trim();
+                    var value = line[(eqIdx + 1)..].Trim().Trim('"', '\'');
+
+                    if (!string.IsNullOrEmpty(value))
+                    {
+                        Environment.SetEnvironmentVariable(key, value);
+                    }
                 }
             }
         }

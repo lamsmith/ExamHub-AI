@@ -9,7 +9,7 @@
         <div class="col-md-6">
             <div class="card shadow-sm">
                 <div class="card-header bg-primary text-white">
-                    <h4 class="mb-0"><i class="bi bi-person-plus-fill me-2"></i>Create Your ExamHub Account</h4>
+                    <h4 class="mb-0"><i class="bi bi-person-plus-fill me-2"></i>Create Your Student Account</h4>
                 </div>
                 <div class="card-body p-4">
                     <form id="registerForm" asp-route-returnUrl="@Model.ReturnUrl" method="post">
@@ -22,17 +22,8 @@
                         </div>
 
                         <div class="mb-3">
-                            <label asp-for="Input.Role" class="form-label fw-bold">Account Type</label>
-                            <select asp-for="Input.Role" class="form-select">
-                                <option value="Student">Student (Take Exams &amp; Spaced Repetition)</option>
-                                <option value="Tutor">Tutor (Upload PDFs, Generate &amp; Grade Exams)</option>
-                            </select>
-                            <span asp-validation-for="Input.Role" class="text-danger small"></span>
-                        </div>
-
-                        <div class="mb-3">
                             <label asp-for="Input.Password" class="form-label fw-bold">Password</label>
-                            <input asp-for="Input.Password" class="form-control" autocomplete="new-password" aria-required="true" placeholder="At least 6 chars, 1 uppercase, 1 digit" />
+                            <input asp-for="Input.Password" class="form-control" autocomplete="new-password" aria-required="true" placeholder="At least 8 chars, uppercase, lowercase, and digit" />
                             <span asp-validation-for="Input.Password" class="text-danger small"></span>
                         </div>
 

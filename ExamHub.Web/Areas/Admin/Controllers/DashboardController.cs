@@ -11,6 +11,11 @@ namespace ExamHub.Web.Areas.Admin.Controllers;
 [Authorize(Roles = "Admin")]
 public class DashboardController : Controller
 {
+    private static readonly HashSet<string> AllowedRoles = new(StringComparer.Ordinal)
+    {
+        "Admin", "Tutor", "Student"
+    };
+
     private readonly ApplicationDbContext _context;
     private readonly UserManager<IdentityUser> _userManager;
     private readonly RoleManager<IdentityRole> _roleManager;
@@ -48,7 +53,7 @@ public class DashboardController : Controller
             .OrderByDescending(e => e.CreatedAt)
             .ToListAsync(ct);
 
-        var results = await _context.ExamResults.ToListAsync(ct);
+        var results = await _context.ExamResults.AsNoTracking().ToListAsync(ct);
         var mistakeItemsCount = await _context.MistakeVaultItems.CountAsync(ct);
 
         var model = new AdminDashboardViewModel
@@ -69,6 +74,12 @@ public class DashboardController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> ToggleRole(string userId, string role)
     {
+        if (string.IsNullOrWhiteSpace(role) || !AllowedRoles.Contains(role))
+        {
+            TempData["ErrorMessage"] = "Invalid role requested.";
+            return RedirectToAction(nameof(Index));
+        }
+
         var user = await _userManager.FindByIdAsync(userId);
         if (user == null) return NotFound();
 
@@ -79,11 +90,24 @@ public class DashboardController : Controller
 
         if (await _userManager.IsInRoleAsync(user, role))
         {
+            // Prevent removing the Admin role from the last remaining Administrator
+            if (role == "Admin")
+            {
+                var admins = await _userManager.GetUsersInRoleAsync("Admin");
+                if (admins.Count <= 1)
+                {
+                    TempData["ErrorMessage"] = "Cannot remove the Admin role from the last remaining administrator.";
+                    return RedirectToAction(nameof(Index));
+                }
+            }
+
             await _userManager.RemoveFromRoleAsync(user, role);
+            TempData["StatusMessage"] = $"Removed {role} role from {user.Email}.";
         }
         else
         {
             await _userManager.AddToRoleAsync(user, role);
+            TempData["StatusMessage"] = $"Assigned {role} role to {user.Email}.";
         }
 
         return RedirectToAction(nameof(Index));

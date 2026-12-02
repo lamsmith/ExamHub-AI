@@ -10,7 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? string.Empty;
 var useInMemory = builder.Configuration.GetValue<bool>("Database:UseInMemory")
-    || (!OperatingSystem.IsWindows() && connectionString.Contains("(localdb)", StringComparison.OrdinalIgnoreCase));
+    || (builder.Environment.IsDevelopment() && !OperatingSystem.IsWindows() && connectionString.Contains("(localdb)", StringComparison.OrdinalIgnoreCase));
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
 {
@@ -29,15 +29,24 @@ builder.Services.AddDefaultIdentity<IdentityUser>(options =>
     options.SignIn.RequireConfirmedAccount = true;
     options.SignIn.RequireConfirmedEmail = true;
     options.Password.RequireDigit = true;
-    options.Password.RequiredLength = 6;
+    options.Password.RequiredLength = 8;
+    options.Password.RequireLowercase = true;
     options.Password.RequireNonAlphanumeric = false;
     options.Password.RequireUppercase = true;
+    options.Lockout.MaxFailedAccessAttempts = 5;
+    options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
 })
 .AddRoles<IdentityRole>()
 .AddEntityFrameworkStores<ApplicationDbContext>();
 
-builder.Services.AddHttpClient<ConfigurableChatClient>();
-builder.Services.AddSingleton<IChatClient>(sp => sp.GetRequiredService<ConfigurableChatClient>());
+builder.Services.AddSingleton(new AiClientSettings
+{
+    AllowDevelopmentFallback = builder.Environment.IsDevelopment()
+});
+builder.Services.AddHttpClient<IChatClient, ConfigurableChatClient>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(45);
+});
 
 builder.Services.AddSingleton<ConfigurableEmailSender>();
 builder.Services.AddSingleton<IEmailOutboxService>(sp => sp.GetRequiredService<ConfigurableEmailSender>());
@@ -54,6 +63,7 @@ builder.Services.AddSession(options =>
     options.IdleTimeout = TimeSpan.FromMinutes(30);
     options.Cookie.HttpOnly = true;
     options.Cookie.IsEssential = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
 });
 
 builder.Services.AddControllersWithViews();
@@ -61,7 +71,7 @@ builder.Services.AddRazorPages();
 
 var app = builder.Build();
 
-await DbInitializer.SeedAsync(app.Services);
+await DbInitializer.SeedAsync(app.Services, seedDevelopmentDemoData: app.Environment.IsDevelopment());
 
 if (!app.Environment.IsDevelopment())
 {

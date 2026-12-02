@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ExamHub.Domain.Entities;
 using ExamHub.Infrastructure.Persistence;
 using ExamHub.Infrastructure.Services;
@@ -9,9 +10,16 @@ using Microsoft.EntityFrameworkCore;
 namespace ExamHub.Web.Areas.Student.Controllers;
 
 [Area("Student")]
-[Authorize]
+[Authorize(Roles = "Student")]
 public class ExamController : Controller
 {
+    private const long MaxStudentAudioBytes = 15 * 1024 * 1024; // 15 MB
+    private const int MaxSaveProgressBytes = 100 * 1024; // 100 KB
+    private static readonly HashSet<string> AllowedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".webm", ".mp3", ".wav", ".ogg", ".m4a"
+    };
+
     private readonly ApplicationDbContext _context;
     private readonly IExamEvaluationService _evaluationService;
     private readonly ISpacedRepetitionService _spacedRepetitionService;
@@ -45,16 +53,21 @@ public class ExamController : Controller
     }
 
     [HttpGet]
-    public async Task<IActionResult> History(CancellationToken ct)
+    public async Task<IActionResult> History(int page = 1, CancellationToken ct = default)
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
+        const int pageSize = 25;
+        page = Math.Max(1, page);
+
         var results = await _context.ExamResults
+            .AsNoTracking()
             .Include(r => r.Exam)
-            .Include(r => r.UserAnswers)
             .Where(r => r.UserId == userId)
             .OrderByDescending(r => r.CompletedAt)
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
             .ToListAsync(ct);
 
         return View(results);
@@ -69,7 +82,7 @@ public class ExamController : Controller
 
         if (exam == null) return NotFound();
 
-        ViewBag.SavedAnswersJson = HttpContext.Session.GetString($"exam_{examId}_answers") ?? "{}";
+        ViewBag.SavedAnswersJson = GetSafeSavedAnswersJson(examId);
         return View(exam);
     }
 
@@ -83,7 +96,7 @@ public class ExamController : Controller
 
         if (exam == null) return NotFound();
 
-        ViewBag.SavedAnswersJson = HttpContext.Session.GetString($"exam_{examId}_answers") ?? "{}";
+        ViewBag.SavedAnswersJson = GetSafeSavedAnswersJson(examId);
         return View(exam);
     }
 
@@ -96,7 +109,7 @@ public class ExamController : Controller
 
         if (exam == null) return NotFound();
 
-        ViewBag.SavedAnswersJson = HttpContext.Session.GetString($"exam_{examId}_answers") ?? "{}";
+        ViewBag.SavedAnswersJson = GetSafeSavedAnswersJson(examId);
         return View(exam);
     }
 
@@ -109,25 +122,27 @@ public class ExamController : Controller
 
         if (exam == null) return NotFound();
 
-        ViewBag.SavedAnswersJson = HttpContext.Session.GetString($"exam_{examId}_answers") ?? "{}";
+        ViewBag.SavedAnswersJson = GetSafeSavedAnswersJson(examId);
         return View(exam);
     }
 
     [HttpPost]
-    public async Task<IActionResult> SaveProgress(CancellationToken ct)
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveProgress([FromQuery] Guid examId, [FromBody] Dictionary<string, string>? answers, CancellationToken ct)
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
+        if (examId == Guid.Empty) return BadRequest();
 
-        using var reader = new StreamReader(Request.Body);
-        var body = await reader.ReadToEndAsync(ct);
-
-        var examIdStr = Request.Query["examId"].FirstOrDefault();
-        if (Guid.TryParse(examIdStr, out var examId))
+        var sanitized = answers ?? new Dictionary<string, string>();
+        // Serialize with System.Text.Json default JavaScriptEncoder (escapes <, >, & safely)
+        var serialized = JsonSerializer.Serialize(sanitized);
+        if (serialized.Length > MaxSaveProgressBytes)
         {
-            HttpContext.Session.SetString($"exam_{examId}_answers", body);
+            return BadRequest(new { error = "Payload exceeds maximum allowed size." });
         }
 
+        HttpContext.Session.SetString($"exam_{examId}_answers", serialized);
         return Json(new { success = true });
     }
 
@@ -140,6 +155,9 @@ public class ExamController : Controller
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
+
+        var isPublished = await _context.Exams.AnyAsync(e => e.Id == examId && e.IsPublished, ct);
+        if (!isPublished) return NotFound();
 
         answers ??= new Dictionary<Guid, string>();
 
@@ -157,8 +175,12 @@ public class ExamController : Controller
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student,Tutor,Admin")]
     public async Task<IActionResult> Result(Guid resultId, CancellationToken ct)
     {
+        var currentUserId = _userManager.GetUserId(User);
+        if (string.IsNullOrEmpty(currentUserId)) return Unauthorized();
+
         var result = await _context.ExamResults
             .Include(r => r.Exam)
             .Include(r => r.UserAnswers)
@@ -167,27 +189,79 @@ public class ExamController : Controller
 
         if (result == null) return NotFound();
 
+        // Prevent IDOR: only the owning student, a Tutor, or an Admin may view this result
+        if (!string.Equals(result.UserId, currentUserId, StringComparison.Ordinal)
+            && !User.IsInRole("Tutor")
+            && !User.IsInRole("Admin"))
+        {
+            return Forbid();
+        }
+
         return View(result);
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
+    [RequestSizeLimit(MaxStudentAudioBytes)]
     public async Task<IActionResult> UploadAudio(IFormFile audio, Guid questionId, CancellationToken ct)
     {
         if (audio == null || audio.Length == 0)
         {
-            return Json(new { error = "No audio file provided" });
+            return BadRequest(new { error = "No audio file provided." });
+        }
+
+        if (audio.Length > MaxStudentAudioBytes)
+        {
+            return BadRequest(new { error = "Audio file exceeds the 15 MB limit." });
+        }
+
+        var ext = Path.GetExtension(audio.FileName);
+        if (string.IsNullOrWhiteSpace(ext) || !AllowedAudioExtensions.Contains(ext))
+        {
+            return BadRequest(new { error = "Unsupported audio format. Allowed: .webm, .mp3, .wav, .ogg, .m4a." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(audio.ContentType) && !audio.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest(new { error = "Invalid content type for audio upload." });
+        }
+
+        var questionExists = await _context.Questions.AnyAsync(q => q.Id == questionId && q.Exam.IsPublished, ct);
+        if (!questionExists)
+        {
+            return NotFound(new { error = "Question not found." });
         }
 
         var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "audio");
         Directory.CreateDirectory(uploadsFolder);
 
-        var fileName = $"{Guid.NewGuid()}_{questionId}.webm";
-        var filePath = Path.Combine(uploadsFolder, fileName);
+        var safeFileName = $"{Guid.NewGuid()}_{questionId}{ext.ToLowerInvariant()}";
+        var filePath = Path.Combine(uploadsFolder, safeFileName);
 
         await using var stream = new FileStream(filePath, FileMode.Create);
         await audio.CopyToAsync(stream, ct);
 
-        var relativePath = $"/uploads/audio/{fileName}";
+        var relativePath = $"/uploads/audio/{safeFileName}";
         return Json(new { filePath = relativePath });
+    }
+
+    private string GetSafeSavedAnswersJson(Guid examId)
+    {
+        var raw = HttpContext.Session.GetString($"exam_{examId}_answers");
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "{}";
+        }
+
+        try
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(raw) ?? new Dictionary<string, string>();
+            // Re-serialize with default encoder which escapes <, >, & as \u003C, \u003E, \u0026
+            return JsonSerializer.Serialize(dict);
+        }
+        catch
+        {
+            return "{}";
+        }
     }
 }

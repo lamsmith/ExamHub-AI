@@ -7,6 +7,22 @@
 
 <div class="container mt-4">
     @Html.AntiForgeryToken()
+
+    @if (TempData["ErrorMessage"] is string errorMsg)
+    {
+        <div class="alert alert-danger alert-dismissible fade show" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i>@errorMsg
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+    @if (TempData["StatusMessage"] is string statusMsg)
+    {
+        <div class="alert alert-success alert-dismissible fade show" role="alert">
+            <i class="bi bi-check-circle-fill me-1"></i>@statusMsg
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h2>@Model.Title</h2>
@@ -223,7 +239,7 @@
 
             const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
 
-            await fetch('/Tutor/Document/UpdateQuestions?examId=' + examId, {
+            const resp = await fetch('/Tutor/Document/UpdateQuestions?examId=' + examId, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -231,6 +247,12 @@
                 },
                 body: JSON.stringify(questions)
             });
+
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({ error: 'Failed to save questions.' }));
+                alert(err.error || 'Failed to save questions.');
+                throw new Error(err.error || 'Save failed');
+            }
         }
     </script>
 }

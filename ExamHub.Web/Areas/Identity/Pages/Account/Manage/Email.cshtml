@@ -39,18 +39,10 @@
                 <div class="card-body p-4">
                     @if (!string.IsNullOrEmpty(Model.StatusMessage))
                     {
-                        var isError = Model.StatusMessage.StartsWith("Error", StringComparison.OrdinalIgnoreCase) || Model.StatusMessage.Contains("not configured", StringComparison.OrdinalIgnoreCase);
+                        var isError = Model.StatusMessage.StartsWith("Error", StringComparison.OrdinalIgnoreCase);
                         <div class="alert alert-@(isError ? "warning" : "success") alert-dismissible fade show" role="alert">
                             @Model.StatusMessage
                             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                        </div>
-                    }
-
-                    @if (!Model.IsSmtpConfigured)
-                    {
-                        <div class="alert alert-warning">
-                            <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                            <strong>SMTP Not Configured:</strong> To send real verification emails to external addresses (like <code>@Model.Email</code>), configure your SMTP credentials on the <a href="/Identity/Account/RegisterConfirmation?email=@Uri.EscapeDataString(Model.Email)" class="alert-link">Email Verification Setup page</a> or in <code>appsettings.json</code>.
                         </div>
                     }
 

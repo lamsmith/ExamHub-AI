@@ -34,10 +34,13 @@ public class ExamResult
         UserAnswers.Add(userAnswer);
     }
 
-    public void CalculateFinalScoreAndBand()
+    public void CalculateFinalScoreAndBand(bool updateCompletedAt = true)
     {
         TotalScore = UserAnswers.Sum(a => a.ScoreObtained ?? 0m);
-        CompletedAt = DateTime.UtcNow;
+        if (updateCompletedAt)
+        {
+            CompletedAt = DateTime.UtcNow;
+        }
 
         if (MaxScore <= 0)
         {

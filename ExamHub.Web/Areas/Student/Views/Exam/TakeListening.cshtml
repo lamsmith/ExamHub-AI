@@ -61,7 +61,15 @@
 
                         @if (question.Type == ExamHub.Domain.Enums.QuestionType.MultipleChoice && !string.IsNullOrEmpty(question.OptionsJson))
                         {
-                            var options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                            List<string> options;
+                            try
+                            {
+                                options = System.Text.Json.JsonSerializer.Deserialize<List<string>>(question.OptionsJson) ?? new List<string>();
+                            }
+                            catch
+                            {
+                                options = new List<string>();
+                            }
                             @foreach (var option in options)
                             {
                                 <div class="form-check">

@@ -1,4 +1,5 @@
 @addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment HostEnv
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -22,21 +23,24 @@
             </button>
             <div class="collapse navbar-collapse" id="navbarNav">
                 <ul class="navbar-nav me-auto">
-                    <li class="nav-item">
-                        <a class="nav-link" asp-area="Student" asp-controller="Exam" asp-action="Index">
-                            <i class="bi bi-card-checklist me-1"></i>Exams
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" asp-area="Student" asp-controller="Exam" asp-action="History">
-                            <i class="bi bi-clock-history me-1"></i>My Results
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link" asp-area="Student" asp-controller="MistakeVault" asp-action="Index">
-                            <i class="bi bi-arrow-repeat me-1"></i>Mistake Vault
-                        </a>
-                    </li>
+                    @if (User.IsInRole("Student"))
+                    {
+                        <li class="nav-item">
+                            <a class="nav-link" asp-area="Student" asp-controller="Exam" asp-action="Index">
+                                <i class="bi bi-card-checklist me-1"></i>Exams
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" asp-area="Student" asp-controller="Exam" asp-action="History">
+                                <i class="bi bi-clock-history me-1"></i>My Results
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" asp-area="Student" asp-controller="MistakeVault" asp-action="Index">
+                                <i class="bi bi-arrow-repeat me-1"></i>Mistake Vault
+                            </a>
+                        </li>
+                    }
                     @if (User.IsInRole("Tutor") || User.IsInRole("Admin"))
                     {
                         <li class="nav-item">
@@ -59,11 +63,11 @@
         </div>
     </nav>
 
-    @if (!(User.Identity?.IsAuthenticated ?? false))
+    @if (HostEnv.IsDevelopment() && !(User.Identity?.IsAuthenticated ?? false))
     {
         <div class="bg-light border-bottom py-2">
             <div class="container small text-muted d-flex justify-content-between flex-wrap gap-2">
-                <span><strong>Demo Accounts:</strong></span>
+                <span><strong>Development Demo Accounts:</strong></span>
                 <span>Student: <code>student@examhub.local</code> / <code>Student123!</code></span>
                 <span>Tutor: <code>tutor@examhub.local</code> / <code>Tutor123!</code></span>
                 <span>Admin: <code>admin@examhub.local</code> / <code>Admin123!</code></span>
