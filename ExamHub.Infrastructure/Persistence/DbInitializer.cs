@@ -53,7 +53,12 @@ public static class DbInitializer
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "An error occurred while seeding the database.");
+            logger.LogError(ex, "An error occurred while migrating or seeding the database.");
+            if (!seedDevelopmentDemoData)
+            {
+                // Fail fast outside Development so production never runs against an unmigrated schema.
+                throw;
+            }
         }
     }
 

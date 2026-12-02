@@ -1,8 +1,14 @@
 ﻿@{
-    ViewData["Title"] = "Home Page";
+    ViewData["Title"] = "Welcome to ExamHub";
 }
 
-<div class="text-center">
-    <h1 class="display-4">Welcome</h1>
-    <p>Learn about <a href="https://learn.microsoft.com/aspnet/core">building Web apps with ASP.NET Core</a>.</p>
+<div class="container py-5 text-center">
+    <h1 class="display-5 fw-bold mb-3">ExamHub AI Assessment Platform</h1>
+    <p class="lead text-muted mb-4">
+        Interactive IELTS &amp; academic exams with Reading split-screen, Listening controls, Speaking audio capture, AI evaluation, and Spaced Repetition Mistake Vault.
+    </p>
+    <div class="d-flex justify-content-center gap-3">
+        <a asp-area="Student" asp-controller="Exam" asp-action="Index" class="btn btn-primary btn-lg">Enter ExamHub</a>
+        <a href="/Identity/Account/Login" class="btn btn-outline-secondary btn-lg">Sign In</a>
+    </div>
 </div>

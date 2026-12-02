@@ -1,4 +1,3 @@
-using ExamHub.Domain.Entities;
 using ExamHub.Infrastructure.Persistence;
 using ExamHub.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -53,11 +52,15 @@ public class MistakeVaultController : Controller
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
+        var now = DateTime.UtcNow;
         var item = await _context.MistakeVaultItems
             .Include(m => m.Question)
-            .FirstOrDefaultAsync(m => m.UserId == userId && m.QuestionId == questionId, ct);
+            .FirstOrDefaultAsync(m => m.UserId == userId
+                && m.QuestionId == questionId
+                && !m.IsMastered
+                && m.NextReviewDate <= now, ct);
 
-        if (item == null) return NotFound();
+        if (item == null) return NotFound(new { error = "Item is not currently due for review." });
 
         var isCorrect = string.Equals(
             item.Question.CorrectAnswer.Trim(),
@@ -75,25 +78,33 @@ public class MistakeVaultController : Controller
         });
     }
 
+    /// <summary>
+    /// Reveals the answer to a due item and ALWAYS records an incorrect attempt server-side.
+    /// Never trusts a client-supplied isCorrect flag.
+    /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> Review(Guid questionId, bool isCorrect, CancellationToken ct)
+    public async Task<IActionResult> RevealAnswer(Guid questionId, CancellationToken ct)
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
+        var now = DateTime.UtcNow;
         var item = await _context.MistakeVaultItems
             .Include(m => m.Question)
-            .FirstOrDefaultAsync(m => m.UserId == userId && m.QuestionId == questionId, ct);
+            .FirstOrDefaultAsync(m => m.UserId == userId
+                && m.QuestionId == questionId
+                && !m.IsMastered
+                && m.NextReviewDate <= now, ct);
 
-        if (item == null) return NotFound();
+        if (item == null) return NotFound(new { error = "Item is not currently due for review." });
 
-        await _spacedRepetitionService.ReviewItemAsync(userId, questionId, isCorrect);
+        await _spacedRepetitionService.ReviewItemAsync(userId, questionId, isCorrect: false);
 
         return Json(new
         {
             success = true,
-            isCorrect,
+            isCorrect = false,
             correctAnswer = item.Question.CorrectAnswer,
             explanation = item.Question.Explanation ?? string.Empty
         });

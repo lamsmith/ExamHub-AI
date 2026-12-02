@@ -3,6 +3,7 @@ using ExamHub.Domain.Entities;
 using ExamHub.Domain.Enums;
 using ExamHub.Infrastructure.Persistence;
 using ExamHub.Infrastructure.Services;
+using ExamHub.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -15,25 +16,24 @@ public class DocumentController : Controller
 {
     private const long MaxPdfBytes = 50 * 1024 * 1024; // 50 MB
     private const long MaxAudioBytes = 25 * 1024 * 1024; // 25 MB
-    private static readonly HashSet<string> AllowedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".mp3", ".wav", ".ogg", ".m4a", ".webm"
-    };
 
     private readonly ApplicationDbContext _context;
     private readonly IPdfExtractorService _pdfExtractorService;
     private readonly IAiQuestionGeneratorService _aiQuestionGeneratorService;
+    private readonly IWebHostEnvironment _env;
     private readonly ILogger<DocumentController> _logger;
 
     public DocumentController(
         ApplicationDbContext context,
         IPdfExtractorService pdfExtractorService,
         IAiQuestionGeneratorService aiQuestionGeneratorService,
+        IWebHostEnvironment env,
         ILogger<DocumentController> logger)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _pdfExtractorService = pdfExtractorService ?? throw new ArgumentNullException(nameof(pdfExtractorService));
         _aiQuestionGeneratorService = aiQuestionGeneratorService ?? throw new ArgumentNullException(nameof(aiQuestionGeneratorService));
+        _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -86,19 +86,19 @@ public class DocumentController : Controller
             return View();
         }
 
-        string? audioFilePath = null;
+        string? storedAudioFileName = null;
         if (audioFile != null && audioFile.Length > 0)
         {
-            var (savedPath, audioError) = await SaveExamAudioAsync(audioFile, ct);
+            var (savedFileName, audioError) = await SaveExamAudioAsync(audioFile, ct);
             if (audioError != null)
             {
                 ModelState.AddModelError("AudioFile", audioError);
                 return View();
             }
-            audioFilePath = savedPath;
+            storedAudioFileName = savedFileName;
         }
 
-        var exam = new Exam(title, description, moduleType, durationMinutes, passPercentage, audioFilePath);
+        var exam = new Exam(title, description, moduleType, durationMinutes, passPercentage, storedAudioFileName);
 
         try
         {
@@ -106,12 +106,11 @@ public class DocumentController : Controller
             await pdfFile.CopyToAsync(stream, ct);
             stream.Position = 0;
 
-            // Validate PDF magic header (%PDF-)
             var headerBytes = new byte[5];
             var read = await stream.ReadAsync(headerBytes, 0, 5, ct);
             if (read < 5 || System.Text.Encoding.ASCII.GetString(headerBytes) != "%PDF-")
             {
-                DeletePhysicalUploadFile(audioFilePath);
+                DeletePrivateUploadFile("exam-audio", storedAudioFileName);
                 ModelState.AddModelError("PdfFile", "The uploaded file is not a valid PDF document.");
                 return View();
             }
@@ -168,14 +167,14 @@ public class DocumentController : Controller
 
             if (exam.Questions.Count == 0)
             {
-                DeletePhysicalUploadFile(audioFilePath);
+                DeletePrivateUploadFile("exam-audio", storedAudioFileName);
                 ModelState.AddModelError("", "No questions could be generated from this PDF. Check that the PDF contains selectable text and your AI provider is configured.");
                 return View();
             }
         }
         catch (Exception ex)
         {
-            DeletePhysicalUploadFile(audioFilePath);
+            DeletePrivateUploadFile("exam-audio", storedAudioFileName);
             _logger.LogError(ex, "Failed to process PDF upload");
             ModelState.AddModelError("", "Failed to process the PDF file. Please verify the PDF and AI configuration and try again.");
             return View();
@@ -328,17 +327,17 @@ public class DocumentController : Controller
 
         if (audioFile != null && audioFile.Length > 0)
         {
-            var (audioPath, error) = await SaveExamAudioAsync(audioFile, ct);
+            var (savedFileName, error) = await SaveExamAudioAsync(audioFile, ct);
             if (error != null)
             {
                 TempData["ErrorMessage"] = error;
                 return RedirectToAction(nameof(Review), new { examId });
             }
 
-            var oldPath = exam.AudioFilePath;
-            exam.SetAudioFilePath(audioPath);
+            var oldFileName = exam.AudioFilePath;
+            exam.SetAudioFilePath(savedFileName);
             await _context.SaveChangesAsync(ct);
-            DeletePhysicalUploadFile(oldPath);
+            DeletePrivateUploadFile("exam-audio", oldFileName);
             TempData["StatusMessage"] = "Listening audio track updated.";
         }
 
@@ -349,9 +348,17 @@ public class DocumentController : Controller
     [ValidateAntiForgeryToken]
     public async Task<IActionResult> Publish(Guid examId, CancellationToken ct)
     {
-        var exam = await _context.Exams.FindAsync(new object[] { examId }, ct);
+        var exam = await _context.Exams
+            .Include(e => e.Questions)
+            .FirstOrDefaultAsync(e => e.Id == examId, ct);
+
         if (exam == null)
             return NotFound();
+
+        if (exam.Questions.Count == 0)
+        {
+            return BadRequest(new { error = "Cannot publish an exam with zero questions. Add at least one question first." });
+        }
 
         exam.Publish();
         await _context.SaveChangesAsync(ct);
@@ -370,6 +377,7 @@ public class DocumentController : Controller
         exam.Unpublish();
         await _context.SaveChangesAsync(ct);
 
+        TempData["StatusMessage"] = $"Unpublished \"{exam.Title}\".";
         return RedirectToAction(nameof(Index));
     }
 
@@ -380,35 +388,27 @@ public class DocumentController : Controller
         var exam = await _context.Exams
             .Include(e => e.Questions)
             .Include(e => e.ExamResults)
-                .ThenInclude(er => er.UserAnswers)
             .FirstOrDefaultAsync(e => e.Id == examId, ct);
 
         if (exam != null)
         {
-            var examAudioPath = exam.AudioFilePath;
-            var studentAudioPaths = exam.ExamResults
-                .SelectMany(er => er.UserAnswers)
-                .Where(ua => !string.IsNullOrWhiteSpace(ua.AudioFilePath))
-                .Select(ua => ua.AudioFilePath!)
-                .ToList();
+            // Protect student submission history from permanent accidental wipe
+            if (exam.ExamResults.Count > 0)
+            {
+                TempData["ErrorMessage"] = $"Cannot delete \"{exam.Title}\" because it already has {exam.ExamResults.Count} student submission(s). Unpublish it instead to archive it safely.";
+                return RedirectToAction(nameof(Index));
+            }
 
+            var examAudioFileName = exam.AudioFilePath;
             var passageIds = exam.Questions
                 .Where(q => q.PassageId.HasValue)
                 .Select(q => q.PassageId!.Value)
                 .Distinct()
                 .ToList();
 
-            // Remove UserAnswers first to avoid DeleteBehavior.Restrict FK violation with Questions
-            var userAnswers = exam.ExamResults.SelectMany(er => er.UserAnswers).ToList();
-            if (userAnswers.Count > 0)
-            {
-                _context.UserAnswers.RemoveRange(userAnswers);
-            }
-
             _context.Exams.Remove(exam);
             await _context.SaveChangesAsync(ct);
 
-            // Clean up orphaned passages
             foreach (var passageId in passageIds)
             {
                 var stillReferenced = await _context.Questions.AnyAsync(q => q.PassageId == passageId, ct);
@@ -423,12 +423,8 @@ public class DocumentController : Controller
             }
             await _context.SaveChangesAsync(ct);
 
-            // Clean up uploaded files from disk
-            DeletePhysicalUploadFile(examAudioPath);
-            foreach (var audioPath in studentAudioPaths)
-            {
-                DeletePhysicalUploadFile(audioPath);
-            }
+            DeletePrivateUploadFile("exam-audio", examAudioFileName);
+            TempData["StatusMessage"] = $"Deleted draft exam \"{exam.Title}\".";
         }
 
         return RedirectToAction(nameof(Index));
@@ -437,7 +433,7 @@ public class DocumentController : Controller
     [HttpGet]
     public async Task<IActionResult> Submissions(Guid? examId, int page = 1, CancellationToken ct = default)
     {
-        const int pageSize = 25;
+        const int pageSize = 20;
         page = Math.Max(1, page);
 
         var query = _context.ExamResults
@@ -454,10 +450,14 @@ public class DocumentController : Controller
         var results = await query
             .OrderByDescending(r => r.CompletedAt)
             .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+            .Take(pageSize + 1)
             .ToListAsync(ct);
 
-        return View(results);
+        ViewBag.CurrentPage = page;
+        ViewBag.HasNextPage = results.Count > pageSize;
+        ViewBag.ExamId = examId;
+
+        return View(results.Take(pageSize).ToList());
     }
 
     [HttpPost]
@@ -477,7 +477,6 @@ public class DocumentController : Controller
         if (userAnswer == null) return NotFound();
 
         userAnswer.SetGrading(isCorrect, Math.Clamp(scoreObtained, 0m, 10m), feedback);
-        // Preserve the student's original CompletedAt submission timestamp when regrading
         userAnswer.ExamResult.CalculateFinalScoreAndBand(updateCompletedAt: false);
 
         await _context.SaveChangesAsync(ct);
@@ -501,56 +500,45 @@ public class DocumentController : Controller
         }
     }
 
-    private static async Task<(string? FilePath, string? Error)> SaveExamAudioAsync(IFormFile audioFile, CancellationToken ct)
+    private async Task<(string? FileName, string? Error)> SaveExamAudioAsync(IFormFile audioFile, CancellationToken ct)
     {
-        if (audioFile.Length > MaxAudioBytes)
+        var (isValid, errorMsg, ext, _) = await AudioUploadValidator.ValidateAsync(audioFile, MaxAudioBytes, ct);
+        if (!isValid)
         {
-            return (null, "Audio file exceeds the 25 MB maximum size limit.");
+            return (null, errorMsg);
         }
 
-        var ext = Path.GetExtension(audioFile.FileName);
-        if (string.IsNullOrWhiteSpace(ext) || !AllowedAudioExtensions.Contains(ext))
-        {
-            return (null, "Unsupported audio format. Allowed formats: .mp3, .wav, .ogg, .m4a, .webm.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(audioFile.ContentType) &&
-            !audioFile.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
-        {
-            return (null, "Invalid MIME content type for audio upload.");
-        }
-
-        var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "exam-audio");
+        var uploadsFolder = Path.Combine(_env.ContentRootPath, "App_Data", "uploads", "exam-audio");
         Directory.CreateDirectory(uploadsFolder);
 
-        var safeFileName = $"{Guid.NewGuid()}{ext.ToLowerInvariant()}";
+        var safeFileName = $"{Guid.NewGuid()}{ext}";
         var filePath = Path.Combine(uploadsFolder, safeFileName);
 
         await using var stream = new FileStream(filePath, FileMode.Create);
         await audioFile.CopyToAsync(stream, ct);
 
-        return ($"/uploads/exam-audio/{safeFileName}", null);
+        return (safeFileName, null);
     }
 
-    private void DeletePhysicalUploadFile(string? relativeUrl)
+    private void DeletePrivateUploadFile(string subFolder, string? fileName)
     {
-        if (string.IsNullOrWhiteSpace(relativeUrl) || !relativeUrl.StartsWith("/uploads/", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(fileName))
             return;
 
         try
         {
-            var webRoot = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
-            var fullPath = Path.GetFullPath(Path.Combine(webRoot, relativeUrl.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
-            var uploadsRoot = Path.GetFullPath(Path.Combine(webRoot, "uploads"));
+            var safeName = Path.GetFileName(fileName);
+            var folderRoot = Path.GetFullPath(Path.Combine(_env.ContentRootPath, "App_Data", "uploads", subFolder));
+            var fullPath = Path.GetFullPath(Path.Combine(folderRoot, safeName));
 
-            if (fullPath.StartsWith(uploadsRoot, StringComparison.Ordinal) && System.IO.File.Exists(fullPath))
+            if (fullPath.StartsWith(folderRoot, StringComparison.Ordinal) && System.IO.File.Exists(fullPath))
             {
                 System.IO.File.Delete(fullPath);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not delete uploaded file {RelativeUrl}", relativeUrl);
+            _logger.LogWarning(ex, "Could not delete uploaded file {FileName}", fileName);
         }
     }
 }

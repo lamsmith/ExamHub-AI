@@ -6,10 +6,12 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace ExamHub.Web.Areas.Identity.Pages.Account;
 
+[EnableRateLimiting("AuthLimiter")]
 public class RegisterModel : PageModel
 {
     private readonly SignInManager<IdentityUser> _signInManager;
@@ -19,6 +21,8 @@ public class RegisterModel : PageModel
     private readonly IUserEmailStore<IdentityUser> _emailStore;
     private readonly ILogger<RegisterModel> _logger;
     private readonly IEmailOutboxService _emailService;
+    private readonly IWebHostEnvironment _hostEnv;
+    private readonly IConfiguration _configuration;
 
     public RegisterModel(
         UserManager<IdentityUser> userManager,
@@ -26,7 +30,9 @@ public class RegisterModel : PageModel
         IUserStore<IdentityUser> userStore,
         SignInManager<IdentityUser> signInManager,
         ILogger<RegisterModel> logger,
-        IEmailOutboxService emailService)
+        IEmailOutboxService emailService,
+        IWebHostEnvironment hostEnv,
+        IConfiguration configuration)
     {
         _userManager = userManager;
         _roleManager = roleManager;
@@ -35,6 +41,8 @@ public class RegisterModel : PageModel
         _signInManager = signInManager;
         _logger = logger;
         _emailService = emailService;
+        _hostEnv = hostEnv;
+        _configuration = configuration;
     }
 
     [BindProperty]
@@ -89,7 +97,6 @@ public class RegisterModel : PageModel
         {
             _logger.LogInformation("New Student account created for {Email}.", Input.Email);
 
-            // Always assign least-privilege Student role on self-registration; Tutor/Admin roles are assigned only by Admins.
             const string defaultRole = "Student";
             if (!await _roleManager.RoleExistsAsync(defaultRole))
             {
@@ -101,22 +108,34 @@ public class RegisterModel : PageModel
             var code = await _userManager.GenerateEmailConfirmationTokenAsync(user);
             code = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(code));
 
-            var callbackUrl = Url.Page(
-                "/Account/ConfirmEmail",
-                pageHandler: null,
-                values: new { area = "Identity", userId, code, returnUrl },
-                protocol: Request.Scheme) ?? $"/Identity/Account/ConfirmEmail?userId={userId}&code={code}";
+            var callbackUrl = BuildSafeCallbackUrl("/Account/ConfirmEmail", new { area = "Identity", userId, code, returnUrl });
 
-            var delivery = await _emailService.SendEmailWithResultAsync(
-                Input.Email,
-                "Confirm your ExamHub email address",
-                $"<p>Welcome to <strong>ExamHub</strong>!</p>" +
-                $"<p>Please verify your email address by clicking the button below:</p>" +
-                $"<p><a href='{HtmlEncoder.Default.Encode(callbackUrl)}' style='display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;'>Verify My Email Address</a></p>");
-
-            if (!delivery.Succeeded)
+            var smtpConfigured = _emailService.GetSmtpSettings().IsConfigured;
+            if (smtpConfigured)
             {
-                TempData["EmailDeliveryWarning"] = "We could not deliver the verification email right now. Please contact an administrator or retry shortly.";
+                var delivery = await _emailService.SendEmailWithResultAsync(
+                    Input.Email,
+                    "Confirm your ExamHub email address",
+                    $"<p>Welcome to <strong>ExamHub</strong>!</p>" +
+                    $"<p>Please verify your email address by clicking the button below:</p>" +
+                    $"<p><a href='{HtmlEncoder.Default.Encode(callbackUrl)}' style='display:inline-block;padding:10px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:bold;'>Verify My Email Address</a></p>",
+                    HttpContext.RequestAborted);
+
+                if (!delivery.Succeeded)
+                {
+                    TempData["EmailDeliveryWarning"] = "We could not deliver the verification email right now. Please contact an administrator or retry shortly.";
+                }
+            }
+            else if (_hostEnv.IsDevelopment())
+            {
+                // Development-only, cookie-bound TempData (never shared across users in a singleton)
+                _logger.LogInformation("[DEV ONLY] SMTP not configured. Verification link for {Email}: {CallbackUrl}", Input.Email, callbackUrl);
+                TempData["DevConfirmUrl"] = callbackUrl;
+            }
+            else
+            {
+                _logger.LogError("Registration email could not be sent in {Env}: SMTP is not configured.", _hostEnv.EnvironmentName);
+                TempData["EmailDeliveryWarning"] = "Email delivery is not configured on this server. Please contact an administrator.";
             }
 
             return RedirectToPage("RegisterConfirmation", new { email = Input.Email });
@@ -128,5 +147,17 @@ public class RegisterModel : PageModel
         }
 
         return Page();
+    }
+
+    private string BuildSafeCallbackUrl(string pageName, object routeValues)
+    {
+        var relativePath = Url.Page(pageName, pageHandler: null, values: routeValues) ?? "/";
+        var publicBaseUrl = ConfigurableEmailSender.ResolveSetting("APP_PUBLIC_BASE_URL", _configuration["App:PublicBaseUrl"]);
+        if (!string.IsNullOrWhiteSpace(publicBaseUrl))
+        {
+            return $"{publicBaseUrl.TrimEnd('/')}{relativePath}";
+        }
+
+        return Url.Page(pageName, pageHandler: null, values: routeValues, protocol: Request.Scheme) ?? relativePath;
     }
 }

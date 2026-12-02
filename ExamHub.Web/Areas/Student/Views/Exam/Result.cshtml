@@ -12,19 +12,22 @@
             <h3>@Model.Exam.Title</h3>
             <h1 class="text-primary">@Model.PredictedBandOrGrade</h1>
             <p class="lead">Score: @Model.TotalScore / @Model.MaxScore (@percentage.ToString("F1")%)</p>
-            <p class="text-muted">Completed: @Model.CompletedAt.ToString("MMM dd, yyyy HH:mm")</p>
+            <p class="text-muted">Completed: <time data-utc="@Model.CompletedAt.ToString("O")">@Model.CompletedAt.ToString("MMM dd, yyyy HH:mm") UTC</time></p>
         </div>
     </div>
 
     <h4>Question Breakdown</h4>
     @foreach (var answer in Model.UserAnswers)
     {
-        <div class="card mb-3 @(answer.IsCorrect == true ? "border-success" : "border-danger")">
+        var borderClass = answer.IsCorrect == true ? "border-success" : answer.IsCorrect == false ? "border-danger" : "border-info";
+        var badgeClass = answer.IsCorrect == true ? "success" : answer.IsCorrect == false ? "danger" : "info text-dark";
+        var statusLabel = answer.IsCorrect == true ? "Correct" : answer.IsCorrect == false ? "Incorrect" : "Pending Review";
+        <div class="card mb-3 @borderClass">
             <div class="card-body">
                 <div class="d-flex justify-content-between">
                     <h6 class="text-primary">@answer.Question.PromptText</h6>
-                    <span class="badge bg-@(answer.IsCorrect == true ? "success" : "danger")">
-                        @(answer.IsCorrect == true ? "Correct" : "Incorrect")
+                    <span class="badge bg-@badgeClass">
+                        @statusLabel
                     </span>
                 </div>
 

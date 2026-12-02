@@ -17,11 +17,11 @@ public class ExamResultConfiguration : IEntityTypeConfiguration<ExamResult>
             .HasMaxLength(450);
 
         builder.Property(er => er.TotalScore)
-            .HasPrecision(5, 2)
+            .HasPrecision(10, 2)
             .IsRequired();
 
         builder.Property(er => er.MaxScore)
-            .HasPrecision(5, 2)
+            .HasPrecision(10, 2)
             .IsRequired();
 
         builder.Property(er => er.PredictedBandOrGrade)

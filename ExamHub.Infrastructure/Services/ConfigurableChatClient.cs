@@ -54,19 +54,9 @@ public class ConfigurableChatClient : IChatClient
     {
         ConfigurableEmailSender.ReloadDotEnvFiles();
 
-        var apiKey = FirstNonEmpty(
-            Environment.GetEnvironmentVariable("OPENAI_API_KEY"),
-            _configuration["AI:ApiKey"]);
-
-        var endpoint = FirstNonEmpty(
-            Environment.GetEnvironmentVariable("AI_ENDPOINT"),
-            _configuration["AI:Endpoint"],
-            "https://api.openai.com/v1/chat/completions");
-
-        var model = FirstNonEmpty(
-            Environment.GetEnvironmentVariable("AI_MODEL"),
-            _configuration["AI:Model"],
-            "gpt-4o-mini");
+        var apiKey = ConfigurableEmailSender.ResolveSetting("OPENAI_API_KEY", _configuration["AI:ApiKey"]);
+        var endpoint = ConfigurableEmailSender.ResolveSetting("AI_ENDPOINT", _configuration["AI:Endpoint"], "https://api.openai.com/v1/chat/completions");
+        var model = ConfigurableEmailSender.ResolveSetting("AI_MODEL", _configuration["AI:Model"], "gpt-4o-mini");
 
         if (string.IsNullOrWhiteSpace(apiKey))
         {
@@ -119,9 +109,6 @@ public class ConfigurableChatClient : IChatClient
         ChatOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        return _fallbackClient.CompleteStreamingAsync(chatMessages, options, cancellationToken);
+        throw new NotSupportedException("Streaming chat completions are not supported by ConfigurableChatClient.");
     }
-
-    private static string FirstNonEmpty(params string?[] values) =>
-        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
 }

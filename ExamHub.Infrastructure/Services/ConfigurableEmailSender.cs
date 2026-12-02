@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Mail;
 using Microsoft.Extensions.Configuration;
@@ -26,13 +27,15 @@ public record EmailDeliveryResult(bool Succeeded, string? ErrorMessage = null);
 public interface IEmailOutboxService
 {
     SmtpRuntimeSettings GetSmtpSettings();
-    Task<EmailDeliveryResult> SendEmailWithResultAsync(string email, string subject, string htmlMessage);
+    Task<EmailDeliveryResult> SendEmailWithResultAsync(string email, string subject, string htmlMessage, CancellationToken ct = default);
     Task SendEmailAsync(string email, string subject, string htmlMessage);
 }
 
 public class ConfigurableEmailSender : IEmailOutboxService
 {
     private static readonly object DotEnvLock = new();
+    private static readonly ConcurrentDictionary<string, string> DotEnvValues = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly IConfiguration _configuration;
     private readonly ILogger<ConfigurableEmailSender> _logger;
 
@@ -50,13 +53,13 @@ public class ConfigurableEmailSender : IEmailOutboxService
 
         return new SmtpRuntimeSettings
         {
-            SmtpHost = FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_HOST"), _configuration["Email:SmtpHost"], "smtp.gmail.com"),
-            SmtpPort = int.TryParse(FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_PORT"), _configuration["Email:SmtpPort"], "587"), out var p) ? p : 587,
-            SmtpUser = FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_USER"), _configuration["Email:SmtpUser"], ""),
-            SmtpPass = FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_PASS"), _configuration["Email:SmtpPass"], ""),
-            FromAddress = FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_FROM"), _configuration["Email:FromAddress"], ""),
-            FromName = FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_FROM_NAME"), _configuration["Email:FromName"], "ExamHub Platform"),
-            EnableSsl = !bool.TryParse(FirstNonEmpty(Environment.GetEnvironmentVariable("SMTP_ENABLE_SSL"), _configuration["Email:EnableSsl"], "true"), out var ssl) || ssl
+            SmtpHost = ResolveSetting("SMTP_HOST", _configuration["Email:SmtpHost"], "smtp.gmail.com"),
+            SmtpPort = int.TryParse(ResolveSetting("SMTP_PORT", _configuration["Email:SmtpPort"], "587"), out var p) ? p : 587,
+            SmtpUser = ResolveSetting("SMTP_USER", _configuration["Email:SmtpUser"], ""),
+            SmtpPass = ResolveSetting("SMTP_PASS", _configuration["Email:SmtpPass"], ""),
+            FromAddress = ResolveSetting("SMTP_FROM", _configuration["Email:FromAddress"], ""),
+            FromName = ResolveSetting("SMTP_FROM_NAME", _configuration["Email:FromName"], "ExamHub Platform"),
+            EnableSsl = !bool.TryParse(ResolveSetting("SMTP_ENABLE_SSL", _configuration["Email:EnableSsl"], "true"), out var ssl) || ssl
         };
     }
 
@@ -65,7 +68,7 @@ public class ConfigurableEmailSender : IEmailOutboxService
         await SendEmailWithResultAsync(email, subject, htmlMessage);
     }
 
-    public async Task<EmailDeliveryResult> SendEmailWithResultAsync(string email, string subject, string htmlMessage)
+    public async Task<EmailDeliveryResult> SendEmailWithResultAsync(string email, string subject, string htmlMessage, CancellationToken ct = default)
     {
         var settings = GetSmtpSettings();
 
@@ -87,7 +90,7 @@ public class ConfigurableEmailSender : IEmailOutboxService
                 UseDefaultCredentials = false,
                 Credentials = new NetworkCredential(settings.SmtpUser, settings.SmtpPass.Replace(" ", "")),
                 DeliveryMethod = SmtpDeliveryMethod.Network,
-                Timeout = 15000
+                Timeout = 8000
             };
 
             using var mailMessage = new MailMessage
@@ -99,7 +102,7 @@ public class ConfigurableEmailSender : IEmailOutboxService
             };
             mailMessage.To.Add(email);
 
-            await client.SendMailAsync(mailMessage);
+            await client.SendMailAsync(mailMessage, ct);
             _logger.LogInformation("Email successfully delivered via SMTP ({Host}:{Port}) to {Email}", settings.SmtpHost, settings.SmtpPort, email);
             return new EmailDeliveryResult(true);
         }
@@ -111,17 +114,48 @@ public class ConfigurableEmailSender : IEmailOutboxService
         }
     }
 
+    /// <summary>
+    /// Resolves a setting with strict precedence:
+    /// 1. Real OS environment variable (never overwritten by .env)
+    /// 2. Local .env file (which overrides parent .env)
+    /// 3. appsettings.json configuration
+    /// 4. Fallback default value
+    /// </summary>
+    public static string ResolveSetting(string envKey, string? configValue = null, string defaultValue = "")
+    {
+        var osValue = Environment.GetEnvironmentVariable(envKey);
+        if (!string.IsNullOrWhiteSpace(osValue))
+        {
+            return osValue;
+        }
+
+        if (DotEnvValues.TryGetValue(envKey, out var dotEnvVal) && !string.IsNullOrWhiteSpace(dotEnvVal))
+        {
+            return dotEnvVal;
+        }
+
+        if (!string.IsNullOrWhiteSpace(configValue))
+        {
+            return configValue;
+        }
+
+        return defaultValue;
+    }
+
     public static void ReloadDotEnvFiles()
     {
         lock (DotEnvLock)
         {
+            DotEnvValues.Clear();
+
             var currentDir = Directory.GetCurrentDirectory();
             var parentDir = Directory.GetParent(currentDir)?.FullName;
 
+            // Load parent .env first, then local .env so local .env takes precedence over parent .env
             string[] candidatePaths =
             [
-                Path.Combine(currentDir, ".env"),
-                parentDir != null ? Path.Combine(parentDir, ".env") : string.Empty
+                parentDir != null ? Path.Combine(parentDir, ".env") : string.Empty,
+                Path.Combine(currentDir, ".env")
             ];
 
             foreach (var path in candidatePaths)
@@ -144,15 +178,12 @@ public class ConfigurableEmailSender : IEmailOutboxService
 
                     if (!string.IsNullOrEmpty(value))
                     {
-                        Environment.SetEnvironmentVariable(key, value);
+                        DotEnvValues[key] = value;
                     }
                 }
             }
         }
     }
-
-    private static string FirstNonEmpty(params string?[] values) =>
-        values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) ?? string.Empty;
 
     private static string WrapInEmailTemplate(string subject, string innerHtml)
     {

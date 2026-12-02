@@ -33,27 +33,38 @@ public class DashboardController : Controller
     [HttpGet]
     public async Task<IActionResult> Index(CancellationToken ct)
     {
-        var users = await _userManager.Users.ToListAsync(ct);
-        var userRoles = new List<AdminUserViewModel>();
+        // Batch load users and roles in 2 queries instead of N+1 GetRolesAsync calls
+        var users = await _context.Users.AsNoTracking()
+            .Select(u => new { u.Id, Email = u.Email ?? u.UserName ?? "Unknown" })
+            .ToListAsync(ct);
 
-        foreach (var user in users)
+        var roleAssignments = await (
+            from ur in _context.UserRoles.AsNoTracking()
+            join r in _context.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            select new { ur.UserId, RoleName = r.Name ?? string.Empty }
+        ).ToListAsync(ct);
+
+        var rolesByUserId = roleAssignments
+            .GroupBy(x => x.UserId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.RoleName).ToList());
+
+        var userRoles = users.Select(u => new AdminUserViewModel
         {
-            var roles = await _userManager.GetRolesAsync(user);
-            userRoles.Add(new AdminUserViewModel
-            {
-                UserId = user.Id,
-                Email = user.Email ?? user.UserName ?? "Unknown",
-                Roles = roles.ToList()
-            });
-        }
+            UserId = u.Id,
+            Email = u.Email,
+            Roles = rolesByUserId.TryGetValue(u.Id, out var r) ? r : new List<string>()
+        }).ToList();
 
-        var exams = await _context.Exams
+        var exams = await _context.Exams.AsNoTracking()
             .Include(e => e.Questions)
             .Include(e => e.ExamResults)
             .OrderByDescending(e => e.CreatedAt)
             .ToListAsync(ct);
 
-        var results = await _context.ExamResults.AsNoTracking().ToListAsync(ct);
+        var results = await _context.ExamResults.AsNoTracking()
+            .Select(r => new { r.TotalScore, r.MaxScore })
+            .ToListAsync(ct);
+
         var mistakeItemsCount = await _context.MistakeVaultItems.CountAsync(ct);
 
         var model = new AdminDashboardViewModel
@@ -90,7 +101,6 @@ public class DashboardController : Controller
 
         if (await _userManager.IsInRoleAsync(user, role))
         {
-            // Prevent removing the Admin role from the last remaining Administrator
             if (role == "Admin")
             {
                 var admins = await _userManager.GetUsersInRoleAsync("Admin");

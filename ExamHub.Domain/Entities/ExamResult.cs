@@ -48,8 +48,18 @@ public class ExamResult
             return;
         }
 
-        var percentage = (double)(TotalScore / MaxScore) * 100.0;
-        PredictedBandOrGrade = percentage switch
+        var gradedCount = UserAnswers.Count(a => a.IsCorrect.HasValue);
+        var pendingCount = UserAnswers.Count(a => !a.IsCorrect.HasValue);
+
+        if (gradedCount == 0 && pendingCount > 0)
+        {
+            PredictedBandOrGrade = "Pending Manual Review";
+            return;
+        }
+
+        var effectiveMax = pendingCount > 0 ? gradedCount * 10m : MaxScore;
+        var percentage = effectiveMax > 0 ? (double)(TotalScore / effectiveMax) * 100.0 : 0.0;
+        var band = percentage switch
         {
             >= 90 => "Band 9.0 (Expert)",
             >= 80 => "Band 8.0 (Very Good)",
@@ -59,5 +69,7 @@ public class ExamResult
             >= 40 => "Band 4.0 (Limited)",
             _ => "Band 3.0 (Extremely Limited)"
         };
+
+        PredictedBandOrGrade = pendingCount > 0 ? $"{band} (Partial — {pendingCount} pending review)" : band;
     }
 }

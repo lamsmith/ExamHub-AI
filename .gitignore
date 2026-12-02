@@ -8,3 +8,4 @@ obj/
 !.env.example
 *.user
 **/wwwroot/uploads/
+**/App_Data/

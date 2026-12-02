@@ -53,7 +53,7 @@
                     <h6 class="mb-1"><i class="bi bi-volume-up-fill text-info me-1"></i>Listening Module Audio Track</h6>
                     @if (!string.IsNullOrEmpty(Model.AudioFilePath))
                     {
-                        <audio controls src="@Model.AudioFilePath" class="mt-1"></audio>
+                        <audio controls src="@Url.Action("ListeningAudio", "Exam", new { area = "Student", examId = Model.Id })" class="mt-1"></audio>
                     }
                     else
                     {

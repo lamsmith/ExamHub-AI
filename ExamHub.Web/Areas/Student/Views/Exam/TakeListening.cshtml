@@ -30,7 +30,7 @@
                 @if (!string.IsNullOrEmpty(Model.AudioFilePath))
                 {
                     <audio id="audioPlayer" controls class="w-100" preload="auto">
-                        <source src="@Model.AudioFilePath" type="audio/mpeg">
+                        <source src="@Url.Action("ListeningAudio", "Exam", new { area = "Student", examId = Model.Id })">
                         Your browser does not support the audio element.
                     </audio>
                 }

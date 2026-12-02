@@ -2,4 +2,5 @@
   <Project Path="ExamHub.Domain/ExamHub.Domain.csproj" />
   <Project Path="ExamHub.Infrastructure/ExamHub.Infrastructure.csproj" />
   <Project Path="ExamHub.Web/ExamHub.Web.csproj" />
+  <Project Path="ExamHub.Tests/ExamHub.Tests.csproj" />
 </Solution>

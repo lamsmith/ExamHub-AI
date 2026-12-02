@@ -2,6 +2,7 @@ using System.Text.Json;
 using ExamHub.Domain.Entities;
 using ExamHub.Infrastructure.Persistence;
 using ExamHub.Infrastructure.Services;
+using ExamHub.Web.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -10,20 +11,18 @@ using Microsoft.EntityFrameworkCore;
 namespace ExamHub.Web.Areas.Student.Controllers;
 
 [Area("Student")]
-[Authorize(Roles = "Student")]
+[Authorize]
 public class ExamController : Controller
 {
     private const long MaxStudentAudioBytes = 15 * 1024 * 1024; // 15 MB
     private const int MaxSaveProgressBytes = 100 * 1024; // 100 KB
-    private static readonly HashSet<string> AllowedAudioExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".webm", ".mp3", ".wav", ".ogg", ".m4a"
-    };
+    private const int MaxSubmitPayloadBytes = 512 * 1024; // 512 KB
 
     private readonly ApplicationDbContext _context;
     private readonly IExamEvaluationService _evaluationService;
     private readonly ISpacedRepetitionService _spacedRepetitionService;
     private readonly UserManager<IdentityUser> _userManager;
+    private readonly IWebHostEnvironment _env;
     private readonly ILogger<ExamController> _logger;
 
     public ExamController(
@@ -31,16 +30,19 @@ public class ExamController : Controller
         IExamEvaluationService evaluationService,
         ISpacedRepetitionService spacedRepetitionService,
         UserManager<IdentityUser> userManager,
+        IWebHostEnvironment env,
         ILogger<ExamController> logger)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _evaluationService = evaluationService ?? throw new ArgumentNullException(nameof(evaluationService));
         _spacedRepetitionService = spacedRepetitionService ?? throw new ArgumentNullException(nameof(spacedRepetitionService));
         _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
+        _env = env ?? throw new ArgumentNullException(nameof(env));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student")]
     public async Task<IActionResult> Index(CancellationToken ct)
     {
         var exams = await _context.Exams
@@ -53,12 +55,13 @@ public class ExamController : Controller
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student")]
     public async Task<IActionResult> History(int page = 1, CancellationToken ct = default)
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
-        const int pageSize = 25;
+        const int pageSize = 20;
         page = Math.Max(1, page);
 
         var results = await _context.ExamResults
@@ -67,13 +70,17 @@ public class ExamController : Controller
             .Where(r => r.UserId == userId)
             .OrderByDescending(r => r.CompletedAt)
             .Skip((page - 1) * pageSize)
-            .Take(pageSize)
+            .Take(pageSize + 1)
             .ToListAsync(ct);
 
-        return View(results);
+        ViewBag.CurrentPage = page;
+        ViewBag.HasNextPage = results.Count > pageSize;
+
+        return View(results.Take(pageSize).ToList());
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student")]
     public async Task<IActionResult> TakeGeneral(Guid examId, CancellationToken ct)
     {
         var exam = await _context.Exams
@@ -87,6 +94,7 @@ public class ExamController : Controller
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student")]
     public async Task<IActionResult> TakeReading(Guid examId, CancellationToken ct)
     {
         var exam = await _context.Exams
@@ -101,6 +109,7 @@ public class ExamController : Controller
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student")]
     public async Task<IActionResult> TakeListening(Guid examId, CancellationToken ct)
     {
         var exam = await _context.Exams
@@ -114,6 +123,7 @@ public class ExamController : Controller
     }
 
     [HttpGet]
+    [Authorize(Roles = "Student")]
     public async Task<IActionResult> TakeSpeaking(Guid examId, CancellationToken ct)
     {
         var exam = await _context.Exams
@@ -127,15 +137,16 @@ public class ExamController : Controller
     }
 
     [HttpPost]
+    [Authorize(Roles = "Student")]
     [ValidateAntiForgeryToken]
-    public async Task<IActionResult> SaveProgress([FromQuery] Guid examId, [FromBody] Dictionary<string, string>? answers, CancellationToken ct)
+    [RequestSizeLimit(MaxSaveProgressBytes)]
+    public IActionResult SaveProgress([FromQuery] Guid examId, [FromBody] Dictionary<string, string>? answers)
     {
         var userId = _userManager.GetUserId(User);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
         if (examId == Guid.Empty) return BadRequest();
 
         var sanitized = answers ?? new Dictionary<string, string>();
-        // Serialize with System.Text.Json default JavaScriptEncoder (escapes <, >, & safely)
         var serialized = JsonSerializer.Serialize(sanitized);
         if (serialized.Length > MaxSaveProgressBytes)
         {
@@ -147,10 +158,12 @@ public class ExamController : Controller
     }
 
     [HttpPost]
+    [Authorize(Roles = "Student")]
     [ValidateAntiForgeryToken]
+    [RequestSizeLimit(MaxSubmitPayloadBytes)]
     public async Task<IActionResult> Submit(
         Guid examId,
-        Dictionary<Guid, string>? answers,
+        Dictionary<string, string>? answers,
         CancellationToken ct)
     {
         var userId = _userManager.GetUserId(User);
@@ -159,15 +172,30 @@ public class ExamController : Controller
         var isPublished = await _context.Exams.AnyAsync(e => e.Id == examId && e.IsPublished, ct);
         if (!isPublished) return NotFound();
 
-        answers ??= new Dictionary<Guid, string>();
+        // Parse dictionary keys safely so empty or malformed answer keys never trigger model-binding 500 errors
+        var parsedAnswers = new Dictionary<Guid, string>();
+        if (answers != null)
+        {
+            foreach (var kvp in answers)
+            {
+                if (Guid.TryParse(kvp.Key, out var questionGuid))
+                {
+                    parsedAnswers[questionGuid] = kvp.Value ?? string.Empty;
+                }
+            }
+        }
 
-        var examResult = await _evaluationService.EvaluateAndSaveAsync(userId, examId, answers);
+        var examResult = await _evaluationService.EvaluateAndSaveAsync(userId, examId, parsedAnswers);
 
-        var questionResults = examResult.UserAnswers.ToDictionary(
-            ua => ua.QuestionId,
-            ua => ua.IsCorrect ?? false);
+        // Only send explicitly graded incorrect answers (IsCorrect == false) to Mistake Vault — never Pending Review (null)
+        var explicitlyGradedResults = examResult.UserAnswers
+            .Where(ua => ua.IsCorrect.HasValue)
+            .ToDictionary(ua => ua.QuestionId, ua => ua.IsCorrect!.Value);
 
-        await _spacedRepetitionService.AddIncorrectAnswersAsync(userId, examId, questionResults);
+        if (explicitlyGradedResults.Count > 0)
+        {
+            await _spacedRepetitionService.AddIncorrectAnswersAsync(userId, examId, explicitlyGradedResults);
+        }
 
         HttpContext.Session.Remove($"exam_{examId}_answers");
 
@@ -189,7 +217,6 @@ public class ExamController : Controller
 
         if (result == null) return NotFound();
 
-        // Prevent IDOR: only the owning student, a Tutor, or an Admin may view this result
         if (!string.Equals(result.UserId, currentUserId, StringComparison.Ordinal)
             && !User.IsInRole("Tutor")
             && !User.IsInRole("Admin"))
@@ -201,29 +228,18 @@ public class ExamController : Controller
     }
 
     [HttpPost]
+    [Authorize(Roles = "Student")]
     [ValidateAntiForgeryToken]
     [RequestSizeLimit(MaxStudentAudioBytes)]
     public async Task<IActionResult> UploadAudio(IFormFile audio, Guid questionId, CancellationToken ct)
     {
-        if (audio == null || audio.Length == 0)
-        {
-            return BadRequest(new { error = "No audio file provided." });
-        }
+        var userId = _userManager.GetUserId(User);
+        if (string.IsNullOrEmpty(userId)) return Unauthorized();
 
-        if (audio.Length > MaxStudentAudioBytes)
+        var (isValid, errorMsg, ext, _) = await AudioUploadValidator.ValidateAsync(audio, MaxStudentAudioBytes, ct);
+        if (!isValid)
         {
-            return BadRequest(new { error = "Audio file exceeds the 15 MB limit." });
-        }
-
-        var ext = Path.GetExtension(audio.FileName);
-        if (string.IsNullOrWhiteSpace(ext) || !AllowedAudioExtensions.Contains(ext))
-        {
-            return BadRequest(new { error = "Unsupported audio format. Allowed: .webm, .mp3, .wav, .ogg, .m4a." });
-        }
-
-        if (!string.IsNullOrWhiteSpace(audio.ContentType) && !audio.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
-        {
-            return BadRequest(new { error = "Invalid content type for audio upload." });
+            return BadRequest(new { error = errorMsg });
         }
 
         var questionExists = await _context.Questions.AnyAsync(q => q.Id == questionId && q.Exam.IsPublished, ct);
@@ -232,17 +248,86 @@ public class ExamController : Controller
             return NotFound(new { error = "Question not found." });
         }
 
-        var uploadsFolder = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads", "audio");
+        // Store outside wwwroot under App_Data/uploads/audio so files are never publicly accessible without auth
+        var uploadsFolder = Path.Combine(_env.ContentRootPath, "App_Data", "uploads", "audio");
         Directory.CreateDirectory(uploadsFolder);
 
-        var safeFileName = $"{Guid.NewGuid()}_{questionId}{ext.ToLowerInvariant()}";
+        var safeFileName = $"{Guid.NewGuid()}_{questionId}{ext}";
         var filePath = Path.Combine(uploadsFolder, safeFileName);
 
         await using var stream = new FileStream(filePath, FileMode.Create);
         await audio.CopyToAsync(stream, ct);
 
-        var relativePath = $"/uploads/audio/{safeFileName}";
-        return Json(new { filePath = relativePath });
+        // Track uploaded filename in session so student can preview before Submit persists UserAnswer
+        var sessionKey = $"uploaded_audio_{safeFileName}";
+        HttpContext.Session.SetString(sessionKey, userId);
+
+        var authorizedUrl = Url.Action(nameof(Audio), "Exam", new { area = "Student", fileName = safeFileName })!;
+        return Json(new { filePath = authorizedUrl });
+    }
+
+    [HttpGet]
+    [Authorize(Roles = "Student,Tutor,Admin")]
+    public async Task<IActionResult> Audio(string fileName, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains('/') || fileName.Contains('\\') || fileName.Contains(".."))
+        {
+            return BadRequest();
+        }
+
+        var ext = Path.GetExtension(fileName);
+        if (!AudioUploadValidator.AllowedExtensionsToMime.TryGetValue(ext, out var mimeType))
+        {
+            return NotFound();
+        }
+
+        var currentUserId = _userManager.GetUserId(User);
+        var isPrivileged = User.IsInRole("Tutor") || User.IsInRole("Admin");
+
+        if (!isPrivileged)
+        {
+            var expectedUrl = $"/Student/Exam/Audio?fileName={Uri.EscapeDataString(fileName)}";
+            var altUrl = $"/Student/Exam/Audio/{fileName}";
+            var sessionOwner = HttpContext.Session.GetString($"uploaded_audio_{fileName}");
+
+            var isOwner = string.Equals(sessionOwner, currentUserId, StringComparison.Ordinal) ||
+                          await _context.UserAnswers.AnyAsync(
+                              ua => ua.ExamResult.UserId == currentUserId &&
+                                    ua.AudioFilePath != null &&
+                                    (ua.AudioFilePath == expectedUrl || ua.AudioFilePath == altUrl || ua.AudioFilePath.EndsWith(fileName)),
+                              ct);
+
+            if (!isOwner) return Forbid();
+        }
+
+        var fullPath = Path.Combine(_env.ContentRootPath, "App_Data", "uploads", "audio", fileName);
+        if (!System.IO.File.Exists(fullPath)) return NotFound();
+
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return PhysicalFile(fullPath, mimeType, enableRangeProcessing: true);
+    }
+
+    [HttpGet]
+    [Authorize(Roles = "Student,Tutor,Admin")]
+    public async Task<IActionResult> ListeningAudio(Guid examId, CancellationToken ct)
+    {
+        var isPrivileged = User.IsInRole("Tutor") || User.IsInRole("Admin");
+        var exam = await _context.Exams.AsNoTracking()
+            .FirstOrDefaultAsync(e => e.Id == examId && (e.IsPublished || isPrivileged), ct);
+
+        if (exam == null || string.IsNullOrWhiteSpace(exam.AudioFilePath)) return NotFound();
+
+        var fileName = Path.GetFileName(exam.AudioFilePath);
+        if (string.IsNullOrWhiteSpace(fileName) || !AudioUploadValidator.AllowedExtensionsToMime.TryGetValue(Path.GetExtension(fileName), out var mimeType))
+        {
+            return NotFound();
+        }
+
+        var fullPath = Path.Combine(_env.ContentRootPath, "App_Data", "uploads", "exam-audio", fileName);
+        if (!System.IO.File.Exists(fullPath)) return NotFound();
+
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return PhysicalFile(fullPath, mimeType, enableRangeProcessing: true);
     }
 
     private string GetSafeSavedAnswersJson(Guid examId)
@@ -256,7 +341,6 @@ public class ExamController : Controller
         try
         {
             var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(raw) ?? new Dictionary<string, string>();
-            // Re-serialize with default encoder which escapes <, >, & as \u003C, \u003E, \u0026
             return JsonSerializer.Serialize(dict);
         }
         catch

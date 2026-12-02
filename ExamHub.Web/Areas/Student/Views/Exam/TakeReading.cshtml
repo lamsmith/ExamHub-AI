@@ -39,7 +39,16 @@
                     {
                         <div class="mb-4">
                             <h6 class="text-decoration-underline">@passage.Title</h6>
-                            @Html.Raw(Markdown.ToHtml(passage.ContentMarkdown, markdownPipeline))
+                            @{
+                                var renderedHtml = Markdown.ToHtml(passage.ContentMarkdown, markdownPipeline);
+                                // Strip unsafe link URI schemes (javascript:, vbscript:, data:) in Markdown links
+                                renderedHtml = System.Text.RegularExpressions.Regex.Replace(
+                                    renderedHtml,
+                                    @"href\s*=\s*([""'])\s*(?:javascript|vbscript|data):[^""']*\1",
+                                    "href=\"#\"",
+                                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                            }
+                            @Html.Raw(renderedHtml)
                         </div>
                     }
                 }

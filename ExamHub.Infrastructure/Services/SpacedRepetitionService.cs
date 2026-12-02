@@ -13,7 +13,7 @@ public interface ISpacedRepetitionService
     Task AddIncorrectAnswersAsync(string userId, Guid examId, Dictionary<Guid, bool> questionResults);
     Task<List<MistakeVaultItem>> GetOverdueItemsAsync(string userId);
     Task<List<MistakeVaultItem>> GetAllUserItemsAsync(string userId);
-    Task ReviewItemAsync(string userId, Guid questionId, bool isCorrect);
+    Task<bool> ReviewItemAsync(string userId, Guid questionId, bool isCorrect);
 }
 
 public class SpacedRepetitionService : ISpacedRepetitionService
@@ -27,23 +27,31 @@ public class SpacedRepetitionService : ISpacedRepetitionService
 
     public async Task AddIncorrectAnswersAsync(string userId, Guid examId, Dictionary<Guid, bool> questionResults)
     {
-        var incorrectQuestions = questionResults
+        var incorrectQuestionIds = questionResults
             .Where(r => !r.Value)
-            .Select(r => r.Key);
+            .Select(r => r.Key)
+            .Distinct()
+            .ToList();
 
-        foreach (var questionId in incorrectQuestions)
+        if (incorrectQuestionIds.Count == 0)
         {
-            var existing = await _context.MistakeVaultItems
-                .FirstOrDefaultAsync(m => m.UserId == userId && m.QuestionId == questionId);
+            return;
+        }
 
-            if (existing != null)
+        // Single batch lookup instead of N+1 queries
+        var existingByQuestionId = await _context.MistakeVaultItems
+            .Where(m => m.UserId == userId && incorrectQuestionIds.Contains(m.QuestionId))
+            .ToDictionaryAsync(m => m.QuestionId);
+
+        foreach (var questionId in incorrectQuestionIds)
+        {
+            if (existingByQuestionId.TryGetValue(questionId, out var existing))
             {
                 existing.RecordIncorrectAttempt();
             }
             else
             {
-                var item = new MistakeVaultItem(userId, questionId);
-                _context.MistakeVaultItems.Add(item);
+                _context.MistakeVaultItems.Add(new MistakeVaultItem(userId, questionId));
             }
         }
 
@@ -71,12 +79,16 @@ public class SpacedRepetitionService : ISpacedRepetitionService
             .ToListAsync();
     }
 
-    public async Task ReviewItemAsync(string userId, Guid questionId, bool isCorrect)
+    public async Task<bool> ReviewItemAsync(string userId, Guid questionId, bool isCorrect)
     {
+        var now = DateTime.UtcNow;
         var item = await _context.MistakeVaultItems
-            .FirstOrDefaultAsync(m => m.UserId == userId && m.QuestionId == questionId);
+            .FirstOrDefaultAsync(m => m.UserId == userId
+                && m.QuestionId == questionId
+                && !m.IsMastered
+                && m.NextReviewDate <= now);
 
-        if (item == null) return;
+        if (item == null) return false;
 
         if (isCorrect)
         {
@@ -88,5 +100,6 @@ public class SpacedRepetitionService : ISpacedRepetitionService
         }
 
         await _context.SaveChangesAsync();
+        return true;
     }
 }

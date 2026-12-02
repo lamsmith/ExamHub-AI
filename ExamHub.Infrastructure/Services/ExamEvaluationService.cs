@@ -55,7 +55,9 @@ public class ExamEvaluationService : IExamEvaluationService
             submittedAnswer ??= string.Empty;
 
             UserAnswer userAnswer;
-            if (question.Type == QuestionType.SpeakingPrompt && submittedAnswer.StartsWith("/uploads/audio/", StringComparison.OrdinalIgnoreCase))
+            if (question.Type == QuestionType.SpeakingPrompt &&
+                (submittedAnswer.StartsWith("/Student/Exam/Audio", StringComparison.OrdinalIgnoreCase) ||
+                 submittedAnswer.StartsWith("/uploads/audio/", StringComparison.OrdinalIgnoreCase)))
             {
                 userAnswer = new UserAnswer(
                     examResult.Id,
@@ -69,7 +71,15 @@ public class ExamEvaluationService : IExamEvaluationService
             }
 
             var gradingResult = await GradeQuestionAsync(question, submittedAnswer);
-            userAnswer.SetGrading(gradingResult.IsCorrect, gradingResult.Score, gradingResult.Feedback);
+            if (gradingResult.IsPendingReview)
+            {
+                userAnswer.SetPendingReview(gradingResult.Feedback);
+            }
+            else
+            {
+                userAnswer.SetGrading(gradingResult.IsCorrect, gradingResult.Score, gradingResult.Feedback);
+            }
+
             examResult.AddUserAnswer(userAnswer);
         }
 
@@ -81,7 +91,7 @@ public class ExamEvaluationService : IExamEvaluationService
         return examResult;
     }
 
-    private async Task<(bool IsCorrect, decimal Score, string? Feedback)> GradeQuestionAsync(
+    private async Task<(bool IsPendingReview, bool IsCorrect, decimal Score, string? Feedback)> GradeQuestionAsync(
         Question question, string submittedAnswer)
     {
         if (question.Type == QuestionType.Essay)
@@ -96,7 +106,7 @@ public class ExamEvaluationService : IExamEvaluationService
 
         if (string.IsNullOrWhiteSpace(submittedAnswer))
         {
-            return (false, 0m, null);
+            return (false, false, 0m, null);
         }
 
         var isCorrect = string.Equals(
@@ -104,15 +114,15 @@ public class ExamEvaluationService : IExamEvaluationService
             submittedAnswer.Trim(),
             StringComparison.OrdinalIgnoreCase);
 
-        return (isCorrect, isCorrect ? 10m : 0m, null);
+        return (false, isCorrect, isCorrect ? 10m : 0m, null);
     }
 
-    private async Task<(bool IsCorrect, decimal Score, string? Feedback)> GradeEssayAsync(
+    private async Task<(bool IsPendingReview, bool IsCorrect, decimal Score, string? Feedback)> GradeEssayAsync(
         Question question, string submittedAnswer)
     {
         if (string.IsNullOrWhiteSpace(submittedAnswer))
         {
-            return (false, 0m, "No essay response was submitted.");
+            return (false, false, 0m, "No essay response was submitted.");
         }
 
         try
@@ -139,32 +149,32 @@ public class ExamEvaluationService : IExamEvaluationService
 
                 if (overallBand <= 0m)
                 {
-                    return (false, 0m, "AI evaluation returned an invalid band score — pending Tutor review.");
+                    return (true, false, 0m, "AI evaluation returned an invalid band score — pending Tutor review.");
                 }
 
                 var normalizedScore = Math.Round(Math.Clamp(overallBand / 9m * 10m, 0m, 10m), 2);
                 var feedback = result.TryGetValue("feedback", out var fb) ? fb.ToString() : responseText;
-                return (overallBand >= 6m, normalizedScore, $"{feedback} (IELTS Band: {overallBand:F1}/9.0)");
+                return (false, overallBand >= 6m, normalizedScore, $"{feedback} (IELTS Band: {overallBand:F1}/9.0)");
             }
 
-            return (false, 0m, "AI could not evaluate the essay — pending Tutor review.");
+            return (true, false, 0m, "AI could not evaluate the essay — pending Tutor review.");
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to evaluate essay for question {QuestionId}", question.Id);
-            return (false, 0m, "Automated AI evaluation unavailable — pending Tutor review.");
+            return (true, false, 0m, "Automated AI evaluation unavailable — pending Tutor review.");
         }
     }
 
-    private static (bool IsCorrect, decimal Score, string? Feedback) GradeSpeaking(string submittedAnswer)
+    private static (bool IsPendingReview, bool IsCorrect, decimal Score, string? Feedback) GradeSpeaking(string submittedAnswer)
     {
         if (string.IsNullOrWhiteSpace(submittedAnswer))
         {
-            return (false, 0m, "No audio recording was submitted.");
+            return (false, false, 0m, "No audio recording was submitted.");
         }
 
-        // Audio recordings require human tutor review (or speech-to-text transcription) — never award fabricated scores.
-        return (false, 0m, "Audio recording saved — pending Tutor evaluation.");
+        // Valid recording submitted — mark as Pending Review (not Incorrect) so it does not penalize the student or pollute Mistake Vault.
+        return (true, false, 0m, "Audio recording saved — pending Tutor evaluation.");
     }
 
     private static string CleanJsonFence(string responseText)

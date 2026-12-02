@@ -82,7 +82,7 @@
                                     </span>
                                 </td>
                                 <td><span class="fw-semibold text-primary">@result.PredictedBandOrGrade</span></td>
-                                <td><small class="text-muted">@result.CompletedAt.ToString("MMM dd, yyyy HH:mm")</small></td>
+                                <td><small class="text-muted"><time data-utc="@result.CompletedAt.ToString("O")">@result.CompletedAt.ToString("MMM dd, yyyy HH:mm") UTC</time></small></td>
                                 <td class="text-end">
                                     <a asp-area="Student" asp-controller="Exam" asp-action="Result" asp-route-resultId="@result.Id"
                                        class="btn btn-sm btn-outline-primary">
@@ -95,5 +95,22 @@
                 </table>
             </div>
         </div>
+
+        var currentPage = (int)(ViewBag.CurrentPage ?? 1);
+        var hasNextPage = (bool)(ViewBag.HasNextPage ?? false);
+        if (currentPage > 1 || hasNextPage)
+        {
+            <nav class="d-flex justify-content-between align-items-center mt-3" aria-label="History pagination">
+                <a asp-area="Student" asp-controller="Exam" asp-action="History" asp-route-page="@(currentPage - 1)"
+                   class="btn btn-outline-secondary btn-sm @(currentPage <= 1 ? "disabled" : "")">
+                    &larr; Previous
+                </a>
+                <span class="text-muted small">Page @currentPage</span>
+                <a asp-area="Student" asp-controller="Exam" asp-action="History" asp-route-page="@(currentPage + 1)"
+                   class="btn btn-outline-secondary btn-sm @(!hasNextPage ? "disabled" : "")">
+                    Next &rarr;
+                </a>
+            </nav>
+        }
     }
 </div>

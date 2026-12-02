@@ -43,4 +43,11 @@ public class UserAnswer
         ScoreObtained = scoreObtained;
         AiFeedbackJson = aiFeedbackJson;
     }
+
+    public void SetPendingReview(string? feedback = null)
+    {
+        IsCorrect = null;
+        ScoreObtained = null;
+        AiFeedbackJson = feedback;
+    }
 }

@@ -184,8 +184,8 @@
         async function markStillWrong(questionId, cardId) {
             const token = document.querySelector('input[name="__RequestVerificationToken"]')?.value;
             try {
-                const body = new URLSearchParams({ questionId, isCorrect: 'false' });
-                const response = await fetch('/Student/MistakeVault/Review', {
+                const body = new URLSearchParams({ questionId });
+                const response = await fetch('/Student/MistakeVault/RevealAnswer', {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/x-www-form-urlencoded',
