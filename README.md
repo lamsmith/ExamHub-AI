@@ -85,6 +85,10 @@ APP_PUBLIC_BASE_URL=
 OPENAI_API_KEY=
 AI_ENDPOINT=https://api.openai.com/v1/chat/completions
 AI_MODEL=gpt-4o-mini
+
+# Optional Google OAuth 2.0 Sign-In (Authorized redirect URI: {BASE_URL}/signin-google)
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
 ```
 
 > Real OS environment variables always take precedence over `.env`, which in turn takes precedence over `appsettings.json`.

@@ -9,3 +9,4 @@ obj/
 *.user
 **/wwwroot/uploads/
 **/App_Data/
+.local/

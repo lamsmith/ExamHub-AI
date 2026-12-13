@@ -1,6 +1,9 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 using ExamHub.Infrastructure.Persistence;
 using ExamHub.Infrastructure.Services;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
@@ -43,6 +46,67 @@ builder.Services.AddDefaultIdentity<IdentityUser>(options =>
 })
 .AddRoles<IdentityRole>()
 .AddEntityFrameworkStores<ApplicationDbContext>();
+
+var googleClientId = ConfigurableEmailSender.ResolveSetting("GOOGLE_CLIENT_ID", builder.Configuration["Authentication:Google:ClientId"]);
+var googleClientSecret = ConfigurableEmailSender.ResolveSetting("GOOGLE_CLIENT_SECRET", builder.Configuration["Authentication:Google:ClientSecret"]);
+if (!string.IsNullOrWhiteSpace(googleClientId) && !string.IsNullOrWhiteSpace(googleClientSecret))
+{
+    builder.Services.AddAuthentication().AddGoogle(options =>
+    {
+        options.ClientId = googleClientId;
+        options.ClientSecret = googleClientSecret;
+        options.Scope.Add("email");
+        options.Scope.Add("profile");
+        options.ClaimActions.MapJsonKey("email_verified", "verified_email");
+        options.ClaimActions.MapJsonKey("email_verified", "email_verified");
+
+        // Commit correlation cookie on path="/" with SameSite=Lax via a first-party 200 response
+        // before navigating to Google, preventing Chrome/privacy extensions from dropping cookies
+        // across a POST -> 302 -> accounts.google.com -> 302 -> /signin-google redirect chain.
+        options.CorrelationCookie.Path = "/";
+        options.CorrelationCookie.HttpOnly = true;
+        options.CorrelationCookie.IsEssential = true;
+        options.CorrelationCookie.SameSite = SameSiteMode.Lax;
+        options.CorrelationCookie.SecurePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
+
+        options.Events.OnRedirectToAuthorizationEndpoint = context =>
+        {
+            var targetUri = context.RedirectUri;
+            var jsUrl = JsonSerializer.Serialize(targetUri);
+            var htmlUrl = HtmlEncoder.Default.Encode(targetUri);
+
+            context.Response.StatusCode = StatusCodes.Status200OK;
+            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+            return context.Response.WriteAsync(
+                $"<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\" />" +
+                $"<meta http-equiv=\"refresh\" content=\"0;url={htmlUrl}\" />" +
+                $"<title>Redirecting to Google...</title></head><body>" +
+                $"<p style=\"font-family:sans-serif;padding:2rem;\">Redirecting to Google Sign-In... " +
+                $"<a href=\"{htmlUrl}\">Continue</a></p>" +
+                $"<script>window.location.replace({jsUrl});</script></body></html>");
+        };
+
+        options.Events.OnRemoteFailure = context =>
+        {
+            var logger = context.HttpContext.RequestServices
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger("GoogleAuth");
+            var cookieKeys = string.Join(", ", context.Request.Cookies.Keys);
+            logger.LogWarning(
+                context.Failure,
+                "Google external authentication failed. Cookies present on callback: [{Cookies}]",
+                cookieKeys);
+
+            var message = Uri.EscapeDataString(context.Failure?.Message ?? "External authentication failed.");
+            context.Response.Redirect($"/Identity/Account/ExternalLogin?handler=Callback&remoteError={message}");
+            context.HandleResponse();
+            return Task.CompletedTask;
+        };
+    });
+}
 
 builder.Services.AddRateLimiter(options =>
 {
@@ -110,9 +174,9 @@ app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
-app.UseSession();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseSession();
 
 app.MapRazorPages();
 
