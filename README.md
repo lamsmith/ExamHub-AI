@@ -30,8 +30,8 @@ ExamHub enables tutors to upload PDF documents to automatically extract passages
 
 ## Security & Reliability Highlights
 
-- **Least-Privilege Registration**: Public sign-up always assigns the `Student` role (`Tutor` and `Admin` roles are granted exclusively by Admins).
-- **Email Verification & Account Lockout**: Requires confirmed email addresses, enforces 5-attempt / 15-minute account lockout (`lockoutOnFailure: true`), and applies IP-based rate limiting (`429 Too Many Requests`) to Login, Register, and Resend endpoints.
+- **Least-Privilege Registration & Google OAuth 2.0**: Public email/password and Google OAuth sign-ups always assign the `Student` role (`Tutor` and `Admin` roles are granted exclusively by Admins). Google OAuth enforces verified email claims, blocks auto-linking to unconfirmed or locked-out accounts, and commits first-party `SameSite=Lax` correlation cookies cleanly across redirects.
+- **Email Verification & Account Lockout**: Requires confirmed email addresses, enforces 5-attempt / 15-minute account lockout (`lockoutOnFailure: true`), and applies IP-based rate limiting (`429 Too Many Requests`) to Login, Register, ExternalLogin, and Resend endpoints.
 - **IDOR & CSRF Protection**: Exam results enforce ownership (`Student` owner, `Tutor`, or `Admin`), and all state-changing POST endpoints validate antiforgery tokens with explicit request size limits.
 - **XSS Mitigation**: Reading passages disable raw HTML in Markdig and strip unsafe link URI schemes (`javascript:`, `vbscript:`, `data:`); session-saved progress is strictly JSON-encoded.
 - **Private File Storage & Magic-Byte Validation**: Uploaded audio files are validated by extension, MIME type, size limit, and binary header signatures (`WebM`, `MP3`, `WAV`, `OGG`, `M4A`), stored outside `wwwroot` under `App_Data/uploads/`, and served through authorized endpoints with `X-Content-Type-Options: nosniff`.
@@ -47,7 +47,7 @@ ExamHub/
 ├── ExamHub.Infrastructure/  # EF Core DbContext, Fluent configurations, migrations, AI/PDF/Email/SpacedRepetition services
 ├── ExamHub.Web/             # ASP.NET Core MVC + Razor Pages (Student, Tutor, Admin, and Identity areas)
 ├── ExamHub.Tests/           # xUnit automated test suite
-├── .env.example             # Sample environment variables for SMTP & AI configuration
+├── .env.example             # Sample environment variables for SMTP, AI & Google OAuth configuration
 └── ExamHub.slnx             # Solution file
 ```
 
@@ -66,7 +66,7 @@ cd ExamHub-AI
 cp .env.example .env
 ```
 
-Edit `.env` (git-ignored) to configure real outbound SMTP email verification and an optional live AI provider:
+Edit `.env` (git-ignored) to configure outbound SMTP email verification, an optional live AI provider, and optional Google OAuth 2.0 sign-in:
 
 ```dotenv
 # SMTP Email Configuration (e.g., Gmail with 16-char App Password, Brevo, SendGrid)
@@ -92,6 +92,8 @@ GOOGLE_CLIENT_SECRET=
 ```
 
 > Real OS environment variables always take precedence over `.env`, which in turn takes precedence over `appsettings.json`.
+>
+> **Google OAuth Setup (Optional):** Create an OAuth 2.0 **Web application** Client ID in Google Cloud Console, add `http://localhost:5188/signin-google` (or `https://<your-domain>/signin-google` in production) under **Authorized redirect URIs**, and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`. When unset, the Google sign-in button is hidden automatically.
 
 ### 2. Run the Application
 ```bash
@@ -132,4 +134,4 @@ Migrations are also applied automatically on startup when using a relational dat
 dotnet test ExamHub.slnx
 ```
 
-Covers draft exam submission rejection, speaking pending-review isolation, large-exam `decimal(10, 2)` precision, regrade timestamp preservation, spaced-repetition due-date enforcement, and binary magic-byte audio upload validation.
+Covers draft exam submission rejection, speaking pending-review isolation, large-exam `decimal(10, 2)` precision, regrade timestamp preservation, spaced-repetition due-date enforcement, binary magic-byte audio upload validation, and Google OAuth `ExternalLogin` flows (verified-email student creation, existing confirmed account linking, non-student `/Student` redirect guard, unconfirmed account takeover prevention, and unconfigured provider handling).
